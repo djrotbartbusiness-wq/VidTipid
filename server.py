@@ -363,35 +363,40 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def send_file(self, path: Path, download_name=None):
+    def send_file(self, path: Path, download_name=None, head_only=False):
         try:
             size = path.stat().st_size
         except OSError:
             self.send_json({"error": "not found"}, 404); return
         ext = path.suffix.lower()
-        self.send_response(200)
-        self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
-        self.send_header("Content-Length", str(size))
-        if download_name:
-            self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
-        # simple byte-range support so <video> seeking / fast playback works
+        # Byte-range support (single response only) so <video> seeking,
+        # download managers and resumable downloads all work reliably.
+        start, end, partial = 0, size - 1, False
         rng = self.headers.get("Range")
-        start, end = 0, size - 1
         if rng and rng.startswith("bytes=") and size:
             try:
                 a, b = rng[6:].split("-", 1)
                 start = int(a) if a else 0
                 end = int(b) if b else size - 1
-                end = min(end, size - 1)
-                self.send_response(206)
-                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                self.send_header("Content-Length", str(end - start + 1))
+                end = max(start, min(end, size - 1))
+                partial = True
             except Exception:
-                start, end = 0, size - 1
+                start, end, partial = 0, size - 1, False
+        length = (end - start + 1) if size else 0
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        if download_name:
+            self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
         self.end_headers()
+        if head_only or not size:
+            return
         with open(path, "rb") as f:
             f.seek(start)
-            remaining = end - start + 1
+            remaining = length
             while remaining > 0:
                 chunk = f.read(min(1024 * 128, remaining))
                 if not chunk: break
@@ -444,7 +449,8 @@ class Handler(BaseHTTPRequestHandler):
                  "width","height","seed","filename","video_url","expires_at","size_bytes","demo")})
         if path.startswith("/outputs/"):
             name = Path(path[len("/outputs/"):]).name
-            return self.send_file(OUTPUTS_DIR / name)
+            want_download = parse_qs(u.query).get("download", [""])[0] in ("1", "true")
+            return self.send_file(OUTPUTS_DIR / name, download_name=name if want_download else None)
         # static site (allowlist dirs only; models/ and server files are never served)
         rel = "index.html" if path in ("/", "") else path.lstrip("/")
         parts = Path(rel).parts
@@ -453,6 +459,22 @@ class Handler(BaseHTTPRequestHandler):
             if BASE in target.parents and target.exists() and target.is_file():
                 return self.send_file(target)
         return self.send_json({"error": "not found"}, 404)
+
+    def do_HEAD(self):
+        # Headers only — download managers / players probe with HEAD.
+        u = urlparse(self.path)
+        path = u.path
+        if path.startswith("/outputs/"):
+            name = Path(path[len("/outputs/"):]).name
+            want_download = parse_qs(u.query).get("download", [""])[0] in ("1", "true")
+            return self.send_file(OUTPUTS_DIR / name, download_name=name if want_download else None, head_only=True)
+        rel = "index.html" if path in ("/", "") else path.lstrip("/")
+        parts = Path(rel).parts
+        if parts and parts[0] in ("css", "js") or (len(parts) == 1 and Path(rel).suffix in (".html", ".svg", ".ico")):
+            target = (BASE / rel).resolve()
+            if BASE in target.parents and target.exists() and target.is_file():
+                return self.send_file(target, head_only=True)
+        self.send_response(404); self.end_headers()
 
     def do_POST(self):
         u = urlparse(self.path)

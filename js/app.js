@@ -228,7 +228,7 @@ $("#genForm").addEventListener("submit", function(e){
   $("#screenEmpty").hidden = false; $("#resultMeta").hidden = true;
   $("#stageLabel").textContent = "GENERATING — " + ORIENT[state.orientation].label;
   setGenerating(true); rigShow(true); rigSet(0, "queued", 0);
-  addCredits(1);
+  addCredits(1); requestNotifyPermission();
 
   if(state.serverOnline){
     fetch("/api/generate", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)})
@@ -302,12 +302,20 @@ function finishJob(st){
     var v = $("#resultVideo"); v.src = st.video_url; v.hidden = false;
     $("#screenEmpty").hidden = true; $("#demoCanvas").hidden = true; stopDemoCanvas();
     v.play && v.play().catch(function(){});
-    dl.href = st.video_url; dl.hidden = false;
+    dl.href = st.video_url + (st.video_url.indexOf("?") >= 0 ? "&" : "?") + "download=1"; dl.hidden = false;
     $("#copyLinkBtn").hidden = false; $("#deleteBtn").hidden = false;
   } else {
     dl.hidden = true; $("#copyLinkBtn").hidden = true; $("#deleteBtn").hidden = true;
     startDemoCanvas(st.prompt || "");
     toast("Demo preview shown. Run server.py + a model for real AI video.");
+  }
+  if(!st.demo){
+    notifyBrowser("VidTipid video ready!", "Your video finished — open GALLERY to download it (7-day expiry).");
+    if(st.filename){
+      var ss = seenState();
+      if(ss.list.indexOf(st.filename) < 0){ ss.list.push(st.filename); markSeen(ss.list); }
+      if(state.knownVideos && state.knownVideos.indexOf(st.filename) < 0) state.knownVideos.push(st.filename);
+    }
   }
   loadGallery(true);
 }
@@ -326,12 +334,57 @@ $("#deleteBtn").addEventListener("click", function(){
     .catch(function(){ toast("Could not reach server to delete.", true); });
 });
 
+/* ---------------- pickup / comeback tracking ----------------
+   Videos persist on the server for 7 days. Track which filenames this
+   browser has seen so returning users get a GALLERY badge + toast +
+   browser notification when a finished render is waiting for pickup. */
+function seenState(){
+  var raw = localStorage.getItem("vidtipid_seen");
+  if(raw === null) return {list: [], firstRun: true};
+  try { return {list: JSON.parse(raw) || [], firstRun: false}; } catch(e){ return {list: [], firstRun: false}; }
+}
+function markSeen(names){
+  try { localStorage.setItem("vidtipid_seen", JSON.stringify(names.slice(-200))); } catch(e){}
+}
+function paintGalleryBadge(n){
+  var b = $("#galleryBadge"); if(!b) return;
+  b.hidden = !(n > 0); b.textContent = n > 9 ? "9+" : String(n);
+}
+function notifyBrowser(title, body){
+  try { if(window.Notification && Notification.permission === "granted") new Notification(title, {body: body}); } catch(e){}
+}
+function requestNotifyPermission(){
+  try { if(window.Notification && Notification.permission === "default") Notification.requestPermission().catch(function(){}); } catch(e){}
+}
+function pickupCheck(){
+  if(!state.serverOnline) return;
+  fetch("/api/gallery").then(function(r){ return r.json(); }).then(function(g){
+    var names = (g.videos||[]).map(function(v){ return v.filename; });
+    var seen = seenState();
+    if(seen.firstRun){ markSeen(names); state.knownVideos = names; paintGalleryBadge(0); return; }
+    var fresh = names.filter(function(n){ return seen.list.indexOf(n) < 0; });
+    paintGalleryBadge(fresh.length);
+    if(state.knownVideos){
+      var brandNew = fresh.filter(function(n){ return state.knownVideos.indexOf(n) < 0; });
+      if(brandNew.length){
+        toast("NEW VIDEO READY — open GALLERY to download it before it expires!");
+        Snd.powerup();
+        notifyBrowser("VidTipid video ready!", brandNew.length + " finished video(s) waiting in GALLERY (7-day expiry).");
+      }
+    }
+    state.knownVideos = names;
+  }).catch(function(){});
+}
+
 /* ---------------- gallery ---------------- */
 function loadGallery(quiet){
   fetch("/api/gallery").then(function(r){ return r.json(); }).then(function(g){
     var grid = $("#galleryGrid"); grid.innerHTML = "";
-    $("#galleryStats").textContent = g.count + " video(s) · " + fmtMB(g.total_bytes||0) + " on server · 7-day auto-delete ON";
+    $("#galleryStats").textContent = g.count + " video(s) · " + fmtMB(g.total_bytes||0) + " on server · 7-day auto-delete ON · download keepers before expiry";
+    var seenInfo = seenState();
+    var freshNames = seenInfo.firstRun ? [] : (g.videos||[]).filter(function(v){ return seenInfo.list.indexOf(v.filename) < 0; }).map(function(v){ return v.filename; });
     if(!g.videos || !g.videos.length){
+      paintGalleryBadge(0);
       grid.innerHTML = '<div class="empty-msg">NO VIDEOS YET<br><span class="hint">Hit GENERATE and become the first high score.</span></div>';
       return;
     }
@@ -341,11 +394,12 @@ function loadGallery(quiet){
       var vid = document.createElement("video");
       vid.src = v.url; vid.controls = true; vid.loop = true; vid.muted = true; vid.playsInline = true; vid.preload = "metadata";
       var p = document.createElement("p"); p.textContent = v.prompt || v.filename;
+      if(freshNames.indexOf(v.filename) >= 0){ var nt = document.createElement("span"); nt.className = "newtag"; nt.textContent = "NEW ★ READY"; p.appendChild(nt); }
       var ex = document.createElement("p"); ex.className = "expiry"; ex.textContent = expiryText(v.expires_at);
       var meta = document.createElement("p"); meta.className = "mono";
       meta.textContent = v.orientation + " · " + fmtMB(v.size_bytes||0) + " · seed " + (v.seed!=null?v.seed:"?");
       var row = document.createElement("div"); row.className = "result-actions";
-      var a = document.createElement("a"); a.className = "btn btn-cyan btn-sm"; a.href = v.url; a.setAttribute("download","");
+      var a = document.createElement("a"); a.className = "btn btn-cyan btn-sm"; a.href = v.url + "?download=1"; a.setAttribute("download","");
       a.textContent = "▼ DOWNLOAD";
       var del = document.createElement("button"); del.className = "btn btn-danger btn-sm"; del.textContent = "DELETE";
       del.addEventListener("click", function(){
@@ -356,6 +410,12 @@ function loadGallery(quiet){
       card.appendChild(vid); card.appendChild(p); card.appendChild(ex); card.appendChild(meta); card.appendChild(row);
       grid.appendChild(card);
     });
+    paintGalleryBadge(freshNames.length);
+    state.knownVideos = g.videos.map(function(v){ return v.filename; });
+    if(state.page === "gallery"){
+      markSeen(state.knownVideos);
+      setTimeout(function(){ paintGalleryBadge(0); }, 800);
+    }
   }).catch(function(){
     if(!quiet) $("#galleryStats").textContent = "Server offline. Start server.py to see real videos.";
     var grid = $("#galleryGrid");
@@ -454,7 +514,7 @@ function showDemoBanner(show){ $("#demoBanner").hidden = !show; }
 function checkHealth(){
   fetch("/api/health").then(function(r){ return r.json(); }).then(function(h){
     state.serverOnline = true; state.engine = h.engine || "demo";
-    showDemoBanner(false);
+    showDemoBanner(false); pickupCheck();
     $("#stageMode").textContent = h.engine === "comfyui" ? "LIVE SERVER" : "DEMO STAGE";
     $("#engineNote").textContent = "Engine: " + (h.engine==="comfyui" ? "ComfyUI (your model)" : "demo engine — install a model for real AI video") + " · Developer: RTBRT Studios";
   }).catch(function(){
@@ -474,7 +534,7 @@ function checkHealth(){
   window.addEventListener("hashchange", function(){
     var h = (location.hash||"").replace("#",""); if(pages.indexOf(h)>=0) goTo(h, true);
   });
-  setInterval(function(){ if(state.page==="server") loadServer(); if(state.page==="models") loadModels(); }, 8000);
+  setInterval(function(){ if(state.page==="server") loadServer(); if(state.page==="models") loadModels(); pickupCheck(); }, 8000);
   // live expiry ticking on gallery
   setInterval(function(){ if(state.page==="gallery") loadGallery(true); }, 60000);
 })();
