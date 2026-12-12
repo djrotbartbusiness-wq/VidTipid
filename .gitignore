@@ -1,0 +1,14 @@
+# VidTipid — RTBRT Studios
+# Model weights (download on your server: python download_model.py --preset balanced)
+models/*
+!models/.gitkeep
+
+# Generated videos + sidecars (auto-deleted on server after 7 days)
+outputs/*
+!outputs/.gitkeep
+
+# Runtime / local
+cleanup.log
+__pycache__/
+*.pyc
+*.part

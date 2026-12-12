@@ -1,0 +1,93 @@
+# VIDTIPID — AI Video Generator Cabinet
+
+**Developer: RTBRT Studios** · Arcade-style, self-hosted AI text-to-video website.
+
+Type a prompt, pick **portrait (9:16)** or **landscape (16:9)**, watch the arcade
+progress rig fill up segment by segment, download your MP4. Videos live on your
+server for **7 days**, then auto-delete so storage never fills up.
+
+---
+
+## Quick start (on your server)
+
+```bash
+# 1) Download the model — under 5 GB, shows live progress + resume
+python download_model.py --preset balanced        # 4.84 GB complete set
+python download_model.py --list                   # see all presets/sizes first
+
+# 2) Run a real generation backend (ComfyUI + ComfyUI-GGUF), or skip for DEMO mode
+#    ComfyUI: https://github.com/comfyanonymous/ComfyUI
+#    ComfyUI-GGUF: https://github.com/city96/ComfyUI-GGUF   (for .gguf models)
+
+# 3) Put the downloaded files where ComfyUI expects them (or symlink):
+#    models/diffusion_models/Wan2.1-T2V-1.3B-Q5_K_M.gguf
+#    models/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf
+#    models/vae/wan_2.1_vae.safetensors
+#    -> copy/symlink these three folders into your ComfyUI/models/ folder.
+
+# 4) Tell VidTipid to use ComfyUI
+#    edit config.json:  "engine": "comfyui"      (keep "demo" until the model is ready)
+
+# 5) Start the cabinet
+python server.py                                  # http://YOUR-SERVER:8080
+```
+
+No pip packages are needed for `server.py` or `download_model.py` (Python 3.10+ stdlib).
+For the fastest exports/downloads install `ffmpeg` on the server (used for fast-start MP4 in demo mode).
+
+Suggested server specs for the balanced preset: NVIDIA GPU with **8 GB+ VRAM**
+(6 GB works with CPU offload, slower), **10 GB+ free disk** (4.84 GB model + outputs).
+
+---
+
+## The model — honest numbers (measured from Hugging Face files)
+
+| Preset | Complete runnable set | License | Verdict |
+|---|---|---|---|
+| **Wan2.1 T2V 1.3B GGUF Q5 balanced** | **4.84 GB** (1.09 transformer + 3.50 text encoder + 0.25 VAE) | Apache-2.0 | ✅ **Recommended — free commercial self-hosting, no revenue cap** |
+| Wan2.1 T2V 1.3B GGUF Q8 set | 4.85 GB (1.54 + 3.06 + 0.25) | Apache-2.0 | ✅ Good alt — sharper transformer |
+| LTX-Video 2B distilled FP8 | 4.46 GB checkpoint only; ~11 GB complete | Lightricks (free < $10M revenue) | ⚠️ Fastest drafts, but breaks the under-5GB-complete rule |
+| Seedance 1.0/1.5 Pro | **Not downloadable** | Closed paid API | ❌ Cannot self-host. Quality ceiling reference only |
+| CogVideoX-2B, Wan2.2-5B, Mochi, Hunyuan | Over 5 GB complete | Mixed | ❌ Skip for this cabinet |
+
+Why GGUF? The *official* Wan2.1-1.3B download is ~17.5 GB because its UMT5-XXL
+text encoder is stored in full precision. The GGUF quantizations above are the
+standard community quantizations of the same Apache-2.0 weights — that is how a
+complete, runnable set legitimately fits under 5 GB.
+
+Generation defaults match the model card: 832×480 landscape / 480×832 portrait,
+CFG 6, shift 8, 16 fps, 49/81/161 frames for 3/5/10 seconds.
+
+---
+
+## 7-day auto-delete (storage protection)
+
+- Every generated video gets `expires_at = created_at + 7 days`.
+- `server.py` sweeps hourly (and on boot): files older than `retention_days`
+  (config.json, default 7) are deleted, with a log in `cleanup.log` and on the
+  SERVER page of the site.
+- The GALLERY page shows a live countdown per video. Download keepers!
+- Manual delete buttons remove a video immediately.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `index.html`, `css/style.css`, `js/app.js`, `js/sound.js` | The arcade site (SPA + WebAudio bleeps + animated logo + progress rig) |
+| `logo.svg` / `favicon.svg` | VidTipid symbol: neon V + play button + film perforations + tipid coin |
+| `server.py` | Zero-dependency server: site, generation API, ComfyUI client, 7-day cleanup |
+| `download_model.py` | Server-side model downloader with live GB/%/ETA progress and resume |
+| `config.json` | Engine (`demo`/`comfyui`), port, preset, retention days |
+| `models/` | Downloaded weights go here (ComfyUI subfolders) |
+| `outputs/` | Generated MP4s + `.json` sidecars (auto-deleted after 7 days) |
+
+## Notes
+
+- **DEMO mode** (default): the full site works and simulates the pipeline honestly,
+  clearly labelled “DEMO PREVIEW — NOT AI OUTPUT”. Set `"engine": "comfyui"` once
+  ComfyUI + the GGUF files are on the server for real generations.
+- ComfyUI needs the **ComfyUI-GGUF** custom nodes for `.gguf` files, and a recent
+  ComfyUI with `CreateVideo`/`SaveVideo` nodes (or install ComfyUI-VideoHelperSuite).
+- Put the site behind your usual reverse proxy / HTTPS if you expose it publicly.
+
+© 2026 RTBRT Studios. Model weights remain under their respective licenses (Apache-2.0 etc.).

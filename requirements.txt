@@ -1,0 +1,3 @@
+# VidTipid server itself needs NO pip packages (Python 3.10+ stdlib only).
+# Optional, only if you prefer huggingface-cli over the built-in downloader:
+# huggingface_hub

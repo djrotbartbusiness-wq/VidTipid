@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VIDTIPID — Budget Arcade AI Video Generator | RTBRT Studios</title>
+<meta name="description" content="VidTipid by RTBRT Studios: a free, self-hosted AI video generator with arcade style. Under-5GB open model, portrait and landscape video, 7-day auto cleanup.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div class="crt" aria-hidden="true"></div>
+<div id="wipe" aria-hidden="true"><div class="wipe-text" id="wipeText">NOW LOADING...</div><div class="wipe-bar"><span id="wipeBarFill"></span></div></div>
+
+<header class="topbar">
+  <button class="brand" data-nav="home" aria-label="VidTipid home">
+    <svg class="brand-mark" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#ff2e88" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600" stroke="#0d0221" stroke-width="5"/><circle cx="160" cy="38" r="16" fill="#ffe600" stroke="#0d0221" stroke-width="5"/></svg>
+    <span class="brand-name">VID<em>TIPID</em></span>
+  </button>
+  <nav class="mainnav" aria-label="Main">
+    <button data-nav="home" class="navbtn is-active">HOME</button>
+    <button data-nav="create" class="navbtn">GENERATE</button>
+    <button data-nav="gallery" class="navbtn">GALLERY</button>
+    <button data-nav="models" class="navbtn">MODELS</button>
+    <button data-nav="server" class="navbtn">SERVER</button>
+  </nav>
+  <div class="topbar-right">
+    <span class="credits" id="creditBox" title="Click for coins!">CREDIT <b id="creditCount">00</b></span>
+    <button id="soundToggle" class="iconbtn" aria-label="Toggle sound">SND:ON</button>
+  </div>
+</header>
+
+<div class="marquee" aria-hidden="true"><div class="marquee-track" id="marqueeTrack">
+  <span>FREE SELF-HOSTED AI VIDEO ★ UNDER 5GB MODEL ★ PORTRAIT + LANDSCAPE ★ VIDEOS AUTO-DELETE AFTER 7 DAYS ★ NO API FEES ★ MADE BY RTBRT STUDIOS ★ INSERT COIN ★&nbsp;</span>
+</div></div>
+
+<div id="demoBanner" class="demo-banner" hidden>OFFLINE DEMO MODE — the site is running without the server. Start <code>python server.py</code> on your server for real generations. Previews below are animated placeholders, not AI output.</div>
+
+<main id="app">
+  <!-- ============ HOME / LANDING ============ -->
+  <section class="page is-active" id="page-home">
+    <div class="hero">
+      <svg class="hero-logo" id="heroLogo" viewBox="0 0 320 220" role="img" aria-label="VidTipid animated logo">
+        <defs>
+          <linearGradient id="heroGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#ff2e88"/><stop offset="0.55" stop-color="#b967ff"/><stop offset="1" stop-color="#00e5ff"/>
+          </linearGradient>
+        </defs>
+        <path class="logo-arm" pathLength="100" d="M42 40 L160 196 L278 40" fill="none" stroke="url(#heroGrad)" stroke-width="26" stroke-linejoin="miter" stroke-linecap="square"/>
+        <g class="logo-perfs" fill="#0d0221">
+          <rect class="perf" x="67" y="72" width="10" height="14" transform="rotate(36 72 79)"/>
+          <rect class="perf" x="96" y="111" width="10" height="14" transform="rotate(36 101 118)"/>
+          <rect class="perf" x="126" y="150" width="10" height="14" transform="rotate(36 131 157)"/>
+        </g>
+        <polygon class="logo-play" points="160,78 160,118 196,98" fill="#ffe600" stroke="#0d0221" stroke-width="5" stroke-linejoin="miter"/>
+        <rect class="logo-slot" x="126" y="10" width="68" height="9" fill="#39ff14" stroke="#0d0221" stroke-width="3"/>
+        <circle class="logo-coin" cx="160" cy="38" r="16" fill="#ffe600" stroke="#0d0221" stroke-width="5"/>
+        <text class="logo-coin-text" x="160" y="45" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="19" fill="#0d0221">1</text>
+      </svg>
+      <h1 class="hero-title glitch" data-text="VIDTIPID">VIDTIPID</h1>
+      <p class="hero-sub">AI VIDEO GENERATOR CABINET</p>
+      <p class="hero-tag">Type a prompt. Pick portrait or landscape. Get a video — on <b>your own server</b>, with a model that is <b>free to use</b> and fits in <b>under 5 GB</b>.</p>
+      <div class="hero-cta">
+        <button class="btn btn-big btn-pink" data-nav="create">▶ PRESS START — GENERATE</button>
+        <button class="btn btn-big btn-cyan" data-nav="models">VIEW MODELS [+]</button>
+      </div>
+      <p class="blink blink-yellow">INSERT COIN · 1 PLAYER · NO API FEES EVER</p>
+    </div>
+
+    <div class="feature-grid">
+      <article class="cabinet"><h3>01 / TEXT TO VIDEO</h3><p>Describe any scene. The cabinet renders it into a real MP4 on your server GPU — no per-video API bill.</p></article>
+      <article class="cabinet"><h3>02 / PORTRAIT + LANDSCAPE</h3><p>16:9 for YouTube, 9:16 for Shorts/Reels/TikTok, 1:1 square. One click flips the stage.</p></article>
+      <article class="cabinet"><h3>03 / TURBO EXPORT</h3><p>Fast-step presets for quick drafts, H.264 MP4 with fast-start so downloads play instantly.</p></article>
+      <article class="cabinet"><h3>04 / 7-DAY AUTO-CLEAN</h3><p>Every video on the server carries a 7-day expiry. Past day 7 it is deleted automatically — storage never fills up.</p></article>
+    </div>
+
+    <div class="panel highs-panel">
+      <h2 class="panel-title">★ MODEL HALL OF FAME — VERIFIED PICKS ★</h2>
+      <div class="tablewrap"><table class="hiscore">
+        <thead><tr><th>MODEL</th><th>RUNNABLE SET SIZE</th><th>LICENSE</th><th>VERDICT</th></tr></thead>
+        <tbody>
+          <tr class="row-win"><td>Wan2.1 T2V 1.3B — GGUF Q5 balanced set</td><td>4.84 GB</td><td>Apache-2.0 (free commercial)</td><td>★ BEST UNDER 5GB — RECOMMENDED</td></tr>
+          <tr><td>Wan2.1 T2V 1.3B — GGUF Q8 transformer set</td><td>4.85 GB</td><td>Apache-2.0 (free commercial)</td><td>GOOD — sharper transformer, weaker text encoder</td></tr>
+          <tr><td>LTX-Video 2B distilled FP8</td><td>4.46 GB checkpoint only (~11 GB complete)</td><td>Lightricks — free under $10M revenue</td><td>FASTEST, but breaks the 5GB-complete rule</td></tr>
+          <tr><td>Seedance 1.0 / 1.5 Pro (ByteDance)</td><td>NOT DOWNLOADABLE</td><td>Closed API only — paid per video</td><td>NOT self-hostable. Quality ceiling reference only</td></tr>
+          <tr><td>CogVideoX-2B / Wan2.2-5B / Mochi</td><td>Over 5 GB complete</td><td>Mixed</td><td>SKIP for this cabinet</td></tr>
+        </tbody>
+      </table></div>
+      <p class="fineprint">Sizes are exact file sizes measured from Hugging Face. Full breakdown on the MODELS page. Seedance has no public weights to download — anyone selling you a “Seedance download” is selling a fake.</p>
+      <button class="btn btn-yellow" data-nav="models">CHOOSE YOUR MODEL →</button>
+    </div>
+  </section>
+
+  <!-- ============ CREATE ============ -->
+  <section class="page" id="page-create">
+    <h2 class="page-title">GENERATE <span class="blink">// PLAYER 1</span></h2>
+    <div class="create-grid">
+      <form id="genForm" class="panel form-panel">
+        <label class="flabel" for="promptInput">YOUR PROMPT</label>
+        <textarea id="promptInput" rows="4" maxlength="600" placeholder="A robot sipping coffee in a neon arcade at sunset, steam rising, cinematic light...">A cute robot drinking coffee inside a neon arcade, glowing screens, steam rising, cinematic camera drift</textarea>
+
+        <label class="flabel">STYLE CHIPS <span class="hint">(click to append)</span></label>
+        <div class="chips" id="styleChips">
+          <button type="button" class="chip">cinematic, dramatic light</button>
+          <button type="button" class="chip">retro arcade pixel art</button>
+          <button type="button" class="chip">anime style</button>
+          <button type="button" class="chip">neon cyberpunk rain</button>
+          <button type="button" class="chip">nature documentary</button>
+          <button type="button" class="chip">smooth slow motion</button>
+        </div>
+
+        <label class="flabel">ORIENTATION</label>
+        <div class="seg-toggle" id="orientationToggle" role="radiogroup" aria-label="Orientation">
+          <button type="button" data-orient="landscape" class="segbtn is-on" role="radio" aria-checked="true">▭ LANDSCAPE 16:9 · 832×480</button>
+          <button type="button" data-orient="portrait" class="segbtn" role="radio" aria-checked="false">▯ PORTRAIT 9:16 · 480×832</button>
+          <button type="button" data-orient="square" class="segbtn" role="radio" aria-checked="false">▢ SQUARE 1:1 · 640×640</button>
+        </div>
+
+        <div class="form-row">
+          <div>
+            <label class="flabel" for="durationSel">LENGTH</label>
+            <select id="durationSel" class="sel">
+              <option value="3">3 SECONDS · 49 FRAMES</option>
+              <option value="5" selected>5 SECONDS · 81 FRAMES</option>
+              <option value="10">10 SECONDS · 161 FRAMES</option>
+            </select>
+          </div>
+          <div>
+            <label class="flabel" for="qualitySel">SPEED PRESET</label>
+            <select id="qualitySel" class="sel">
+              <option value="turbo">TURBO · 12 STEPS (FASTEST)</option>
+              <option value="balanced" selected>BALANCED · 24 STEPS</option>
+              <option value="max">MAX QUALITY · 40 STEPS</option>
+            </select>
+          </div>
+          <div>
+            <label class="flabel" for="seedInput">SEED</label>
+            <div class="seedrow">
+              <input id="seedInput" type="number" min="0" max="999999999" value="1379">
+              <button type="button" id="diceBtn" class="btn btn-yellow btn-sm" title="Random seed">RANDOM</button>
+            </div>
+          </div>
+        </div>
+
+        <label class="flabel" for="negInput">NEGATIVE PROMPT <span class="hint">(what to avoid)</span></label>
+        <input id="negInput" type="text" placeholder="blurry, distorted, watermark, low quality">
+
+        <button type="submit" id="genBtn" class="btn btn-big btn-pink btn-generate">▶ GENERATE VIDEO</button>
+        <p class="fineprint" id="engineNote">Engine: checking server…</p>
+      </form>
+
+      <div class="stage-col">
+        <div class="panel stage-panel">
+          <div class="stage-head"><span class="stage-dot"></span><span id="stageLabel">READY — INSERT PROMPT</span><span class="stage-mode" id="stageMode">DEMO STAGE</span></div>
+          <div class="screen" id="screenBox">
+            <video id="resultVideo" controls loop playsinline hidden></video>
+            <canvas id="demoCanvas" width="832" height="480" hidden></canvas>
+            <div class="screen-empty" id="screenEmpty">
+              <svg class="screen-logo" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#ff2e88" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600"/></svg>
+              <p>NO SIGNAL<br><span class="hint">your video will appear here</span></p>
+            </div>
+            <div class="screen-scan" aria-hidden="true"></div>
+          </div>
+
+          <!-- ARCADE PROGRESS RIG -->
+          <div class="progress-rig" id="progressRig" hidden>
+            <div class="rig-top">
+              <span class="rig-pct" id="rigPct">0%</span>
+              <span class="rig-status" id="rigStatus">WARMING UP THE CRT…</span>
+              <span class="rig-eta" id="rigEta">ETA --:--</span>
+            </div>
+            <div class="rig-track">
+              <div class="rig-segments" id="rigSegments"></div>
+              <div class="rig-sprite" id="rigSprite" aria-hidden="true">
+                <svg viewBox="0 0 48 28"><rect x="2" y="10" width="34" height="10" fill="#ffe600"/><rect x="36" y="13" width="8" height="5" fill="#ff2e88"/><rect x="8" y="20" width="8" height="6" fill="#00e5ff"/><rect x="26" y="20" width="8" height="6" fill="#00e5ff"/><rect x="10" y="4" width="14" height="7" fill="#39ff14"/></svg>
+              </div>
+            </div>
+            <div class="rig-stages" id="rigStages">
+              <span data-stage="queued">QUEUED</span><span data-stage="loading">LOADING MODEL</span><span data-stage="diffusing">DIFFUSING</span><span data-stage="decoding">DECODING</span><span data-stage="exporting">EXPORT MP4</span><span data-stage="done">DONE!</span>
+            </div>
+            <div class="rig-bar"><div class="rig-bar-fill" id="rigBarFill"></div></div>
+          </div>
+
+          <div class="result-meta" id="resultMeta" hidden>
+            <p id="resultInfo" class="mono"></p>
+            <p id="resultExpiry" class="expiry"></p>
+            <div class="result-actions">
+              <a id="downloadBtn" class="btn btn-cyan" href="#" download>▼ DOWNLOAD MP4 (FAST EXPORT)</a>
+              <button id="copyLinkBtn" class="btn btn-yellow" type="button">COPY LINK</button>
+              <button id="deleteBtn" class="btn btn-danger" type="button">DELETE</button>
+            </div>
+          </div>
+        </div>
+        <div class="panel tips-panel">
+          <h3 class="panel-title-sm">PRO TIPS</h3>
+          <ul class="tips">
+            <li>One clear subject + one clear motion = best results.</li>
+            <li>TURBO is for drafts. Switch to BALANCED for the keeper.</li>
+            <li>Re-roll the SEED when a face or hand goes rogue.</li>
+            <li>Download keepers — server videos auto-delete after 7 days.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ GALLERY ============ -->
+  <section class="page" id="page-gallery">
+    <h2 class="page-title">GALLERY <span class="blink">// AUTO-DELETE IN 7 DAYS</span></h2>
+    <div class="gallery-head">
+      <p class="mono" id="galleryStats">Loading cabinet storage…</p>
+      <button class="btn btn-yellow btn-sm" id="refreshGalleryBtn" type="button">REFRESH</button>
+    </div>
+    <div class="gallery-grid" id="galleryGrid"></div>
+    <p class="fineprint center">Storage rule: any video older than 7 days is automatically deleted by the server cleanup job. Download what you love.</p>
+  </section>
+
+  <!-- ============ MODELS ============ -->
+  <section class="page" id="page-models">
+    <h2 class="page-title">MODELS <span class="blink">// CHOOSE YOUR FIGHTER</span></h2>
+    <p class="page-lede">Every number below was measured from the real files on Hugging Face. “Complete set” = transformer + text encoder + VAE — everything needed to run. All picks are free to host on your own server.</p>
+    <div class="model-grid" id="modelGrid"></div>
+
+    <div class="panel rejected">
+      <h3 class="panel-title-sm">REJECTED BIN — AND WHY</h3>
+      <ul class="reject-list">
+        <li><b>Seedance 1.0 / 1.5 Pro (ByteDance)</b> — No downloadable weights exist. Closed paid API only. Best quality ceiling, impossible to self-host free.</li>
+        <li><b>CogVideoX-2B</b> — Apache-2.0, but fixed 720×480, 8 fps, older quality than Wan, and its T5 encoder pushes the complete set far past 5 GB.</li>
+        <li><b>Wan2.2 TI2V-5B</b> — Apache-2.0 and nicer 720p, but even quantized it lands around 6.5 GB complete. Great upgrade if you relax the 5 GB rule.</li>
+        <li><b>Mochi 1 / HunyuanVideo</b> — 8B–10B class. Way over budget for this cabinet.</li>
+        <li><b>“Omni” mini models</b> — No verifiable downloadable under-5GB text-to-video “Omni” weights found on Hugging Face. If you have a specific link, send it and it will be measured and judged here.</li>
+      </ul>
+    </div>
+
+    <div class="panel download-panel">
+      <h3 class="panel-title-sm">DOWNLOAD CENTER — ON YOUR SERVER</h3>
+      <p class="mono" id="modelDlSummary">Checking local model files…</p>
+      <div id="modelFileList" class="model-file-list"></div>
+      <div class="dl-progress" id="dlProgress" hidden>
+        <div class="rig-top"><span class="rig-pct" id="dlPct">0%</span><span class="rig-status" id="dlStatus">READY</span><span class="rig-eta" id="dlEta"></span></div>
+        <div class="rig-bar"><div class="rig-bar-fill" id="dlBarFill"></div></div>
+      </div>
+      <p class="fineprint">Downloads run on your server with the included <code>download_model.py</code> (shows live GB, %, speed and ETA in the terminal, with resume). This page then watches the <code>models/</code> folder and reports exactly what is present and how many GB are used.</p>
+      <div class="result-actions">
+        <button class="btn btn-pink" id="copyDlCmd" type="button">COPY: python download_model.py --preset balanced</button>
+        <button class="btn btn-cyan" data-nav="server" type="button">SEE SERVER STATUS</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ SERVER ============ -->
+  <section class="page" id="page-server">
+    <h2 class="page-title">SERVER <span class="blink">// CABINET DIAGNOSTICS</span></h2>
+    <div class="server-grid">
+      <div class="panel"><h3 class="panel-title-sm">ENGINE</h3><div id="srvEngine" class="mono big-mono">…</div></div>
+      <div class="panel"><h3 class="panel-title-sm">MODEL STORAGE</h3><div id="srvModel" class="mono big-mono">…</div></div>
+      <div class="panel"><h3 class="panel-title-sm">VIDEO STORAGE (7-DAY RULE)</h3><div id="srvVideos" class="mono big-mono">…</div></div>
+      <div class="panel"><h3 class="panel-title-sm">DISK (SERVER)</h3><div id="srvDisk" class="mono big-mono">…</div></div>
+    </div>
+    <div class="panel">
+      <h3 class="panel-title-sm">CLEANUP LOG</h3>
+      <pre id="cleanupLog" class="logbox">No cleanup events yet. The server sweeps hourly and deletes every video older than 7 days.</pre>
+      <button class="btn btn-yellow btn-sm" id="refreshServerBtn" type="button">RUN DIAGNOSTICS</button>
+    </div>
+    <div class="panel">
+      <h3 class="panel-title-sm">HOW TO HOST (3 STEPS)</h3>
+      <ol class="steps">
+        <li>On the server: <code>python download_model.py --preset balanced</code> — watch the progress bars. Total: <b>4.84 GB</b>.</li>
+        <li>Run ComfyUI with ComfyUI-GGUF and point it at the downloaded <code>models/</code> files (README has exact folders).</li>
+        <li>Run <code>python server.py</code>, open <code>http://YOUR-SERVER:8080</code>. Done — free generations forever, videos auto-delete after 7 days.</li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <svg class="footer-mark" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#00e5ff" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600"/></svg>
+  <p>VIDTIPID © 2026 <b>RTBRT STUDIOS</b> — ALL RIGHTS RESERVED</p>
+  <p class="fineprint">Open weights used under their licenses (Apache-2.0 etc.). Generated videos are yours. Server copies auto-delete after 7 days.</p>
+  <p class="blink blink-cyan">PRESS START · GAME ON</p>
+</footer>
+
+<div id="toasts" aria-live="polite"></div>
+<script src="js/sound.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
