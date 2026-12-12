@@ -2,7 +2,7 @@
 """VidTipid server — by RTBRT Studios.
 
 Zero-dependency (Python 3.10+ stdlib only) web server for the VidTipid arcade
-AI video cabinet. Serves the site, runs generation jobs (demo engine or a real
+AI video cabinet. Serves the site, runs generation jobs (real
 ComfyUI backend on the same server), stores videos, and AUTO-DELETES every
 video older than 7 days so server storage never fills up.
 
@@ -20,7 +20,7 @@ CONFIG_PATH = BASE / "config.json"
 
 def load_config():
     cfg = {
-        "engine": "demo",                      # "demo" | "comfyui"
+        "engine": "comfyui",
         "comfy_url": "http://127.0.0.1:8188",  # ComfyUI running on this server
         "host": "0.0.0.0", "port": 8080,
         "retention_days": 7,                   # auto-delete videos older than this
@@ -154,42 +154,6 @@ def frames_for(duration):
     n = int(duration * FPS) + 1
     return ((n - 1) // 4) * 4 + 1  # 4n+1 frames
 
-def run_demo_job(job):
-    steps = int(job.get("steps") or 24)
-    duration = int(job.get("duration") or 5)
-    total = 3.0 + steps * 0.22 + duration * 0.8
-    t0 = time.time()
-    while True:
-        p = min(100.0, (time.time() - t0) / total * 100)
-        stage = "queued" if p < 8 else "loading" if p < 20 else "diffusing" if p < 82 else "decoding" if p < 94 else "exporting"
-        job.update({"status": "running", "progress": p, "stage": stage,
-                    "message": f"demo engine rendering… {stage}"})
-        if p >= 100: break
-        time.sleep(0.15)
-    # If ffmpeg exists, render an honest procedural sample file; else frontend canvas preview.
-    w, h = dims_for(job["orientation"])
-    fname = f"vidtipid_{job['id'][:8]}.mp4"
-    made = False
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg:
-        prompt = re.sub(r"[^A-Za-z0-9 ]+", " ", (job.get("prompt") or ""))[:64].strip()
-        text = prompt.replace("'", "").replace(":", " ")
-        try:
-            cmd = [ffmpeg, "-y", "-f", "lavfi",
-                   "-i", f"color=c=0x2a0066:s={w}x{h}:r={FPS}:d={duration}",
-                   "-vf", f"drawtext=text='{text}':fontcolor=white:fontsize=28:x=(w-text_w)/2:y=(h-text_h)-40:box=1:boxcolor=black@0.6",
-                   "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                   "-movflags", "+faststart", str(OUTPUTS_DIR / fname)]
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-            made = (OUTPUTS_DIR / fname).exists()
-        except Exception as e:
-            log_line(f"demo ffmpeg sample failed ({e}); falling back to canvas preview")
-    if made:
-        finish_job_file(job, fname, demo=True)
-    else:
-        job.update({"status": "done", "progress": 100, "stage": "done", "demo": True,
-                    "width": w, "height": h, "message": "demo complete (install a model for real AI video)"})
-
 def finish_job_file(job, fname, demo=False):
     w, h = dims_for(job["orientation"])
     p = OUTPUTS_DIR / fname
@@ -234,6 +198,7 @@ def build_wan_workflow(job):
     unet = next((v for v in files if v.endswith(".gguf") and "umt5" not in v), files[0])
     clip = next((v for v in files if "umt5" in v), "")
     vae = next((v for v in files if v.endswith(".safetensors")), "wan2.2_vae.safetensors")
+    LATENT_NODE = "Wan22ImageToVideoLatent" if preset == "turbo5b" else "EmptyHunyuanLatentVideo"
     return {
         "1":  {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet}},
         "2":  {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": CFG.get("comfy_clip_type", "wan")}},
@@ -241,7 +206,7 @@ def build_wan_workflow(job):
         "4":  {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": shift}},
         "5":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("prompt", "")}},
         "6":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("negative_prompt", "")}},
-        "7":  {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames_for(job.get("duration") or 5), "batch_size": 1}},
+        "7":  {"class_type": LATENT_NODE, "inputs": {**({"vae": ["3", 0]} if preset == "turbo5b" else {}), "width": w, "height": h, "length": frames_for(job.get("duration") or 5), "batch_size": 1}},
         "8":  {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
                  "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": steps,
                  "cfg": cfg, "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}},
@@ -273,7 +238,7 @@ def run_comfy_job(job):
             continue
         entry = hist[pid]
         if entry.get("status", {}).get("status_str") == "error":
-            job.update({"status": "error", "error": "ComfyUI reported a node error. Check the ComfyUI console.", "stage": "diffusing"})
+            job.update({"status": "error", "error": "ComfyUI reported an error: " + json.dumps(entry.get("status", {}).get("messages", [])[-1:])[:400], "stage": "diffusing"})
             return
         outputs = entry.get("outputs", {})
         video_ref = None
@@ -305,10 +270,7 @@ def worker_loop():
             job = JOBS.get(job_id)
         if not job: continue
         try:
-            if CFG.get("engine") == "comfyui":
-                run_comfy_job(job)
-            else:
-                run_demo_job(job)
+            run_comfy_job(job)
         except Exception as e:
             job.update({"status": "error", "error": str(e)})
         log_line(f"job {job_id[:8]} finished: status={job.get('status')}")
@@ -371,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path = u.path
         if path == "/api/health":
-            return self.send_json({"ok": True, "engine": CFG.get("engine", "demo"),
+            return self.send_json({"ok": True, "engine": "comfyui",
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
         if path == "/api/gallery":
             items = outputs_stats()
@@ -389,8 +351,8 @@ class Handler(BaseHTTPRequestHandler):
             try: du = shutil.disk_usage(BASE)
             except OSError: du = None
             return self.send_json({
-                "engine": CFG.get("engine", "demo"),
-                "comfy_url": CFG.get("comfy_url"), "comfy_reachable": comfy_reachable() if CFG.get("engine") == "comfyui" else False,
+                "engine": "comfyui",
+                "comfy_url": CFG.get("comfy_url"), "comfy_reachable": comfy_reachable(),
                 "model_preset": CFG.get("model_preset", "balanced"),
                 "model_expected_bytes": sum(f["size_bytes"] for f in files),
                 "model_present_bytes": sum(f["present_bytes"] for f in files),
@@ -420,6 +382,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_file(target)
         return self.send_json({"error": "not found"}, 404)
 
+    def do_HEAD(self):
+        self.do_GET()
+
     def do_POST(self):
         u = urlparse(self.path)
         if u.path == "/api/generate":
@@ -445,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
                    "message": "queued behind other players…"}
             with JOBS_LOCK: JOBS[job_id] = job
             with QUEUE_LOCK: JOB_QUEUE.append(job_id)
-            return self.send_json({"job_id": job_id, "demo": CFG.get("engine") != "comfyui"})
+            return self.send_json({"job_id": job_id, "demo": False})
         if u.path == "/api/cleanup":
             result = cleanup_sweep("manual")
             return self.send_json({"ok": True, **result})

@@ -15,7 +15,7 @@ server for **7 days**, then auto-delete so storage never fills up.
 python download_model.py --preset turbo5b         # 6.76 GB complete set (Wan2.2 Turbo 5B)
 python download_model.py --list                   # see all presets/sizes first
 
-# 2) Run a real generation backend (ComfyUI + ComfyUI-GGUF), or skip for DEMO mode
+# 2) Run a real generation backend (ComfyUI + ComfyUI-GGUF)
 #    ComfyUI: https://github.com/comfyanonymous/ComfyUI
 #    ComfyUI-GGUF: https://github.com/city96/ComfyUI-GGUF   (for .gguf models)
 
@@ -26,14 +26,14 @@ python download_model.py --list                   # see all presets/sizes first
 #    -> copy/symlink these three folders into your ComfyUI/models/ folder.
 
 # 4) Tell VidTipid to use ComfyUI
-#    edit config.json:  "engine": "comfyui"      (keep "demo" until the model is ready)
+#    edit config.json:  "engine": "comfyui"    
 
 # 5) Start the cabinet
 python server.py                                  # http://YOUR-SERVER:8080
 ```
 
 No pip packages are needed for `server.py` or `download_model.py` (Python 3.10+ stdlib).
-For the fastest exports/downloads install `ffmpeg` on the server (used for fast-start MP4 in demo mode).
+For the fastest exports/downloads install `ffmpeg` on the server.
 
 Suggested server specs for the Turbo 5B preset: NVIDIA GPU with **8 GB+ VRAM**
 recommended (the Turbo GGUF runs with CPU offload on smaller cards, slower),
@@ -82,15 +82,12 @@ Tip: a 0.8× latent multiplier can reduce Turbo oversaturation (ComfyUI node).
 | `logo.svg` / `favicon.svg` | VidTipid symbol: neon V + play button + film perforations + tipid coin |
 | `server.py` | Zero-dependency server: site, generation API, ComfyUI client, 7-day cleanup |
 | `download_model.py` | Server-side model downloader with live GB/%/ETA progress and resume |
-| `config.json` | Engine (`demo`/`comfyui`), port, preset, retention days |
+| `config.json` | Engine (`comfyui`), port, preset, retention days |
 | `models/` | Downloaded weights go here (ComfyUI subfolders) |
 | `outputs/` | Generated MP4s + `.json` sidecars (auto-deleted after 7 days) |
 
 ## Notes
 
-- **DEMO mode** (default): the full site works and simulates the pipeline honestly,
-  clearly labelled “DEMO PREVIEW — NOT AI OUTPUT”. Set `"engine": "comfyui"` once
-  ComfyUI + the GGUF files are on the server for real generations.
 - ComfyUI needs the **ComfyUI-GGUF** custom nodes for `.gguf` files, and a recent
   ComfyUI with `CreateVideo`/`SaveVideo` nodes (or install ComfyUI-VideoHelperSuite).
 - Put the site behind your usual reverse proxy / HTTPS if you expose it publicly.
