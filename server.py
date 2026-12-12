@@ -454,6 +454,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", MIME.get(ext, "application/octet-stream"))
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
+        # Always revalidate static assets: a stale cached app.js once caused
+        # users to see a removed demo mode after updating the server.
+        self.send_header("Cache-Control", "no-cache, must-revalidate")
         if partial:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if download_name:
