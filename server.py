@@ -24,7 +24,7 @@ def load_config():
         "comfy_url": "http://127.0.0.1:8188",  # ComfyUI running on this server
         "host": "0.0.0.0", "port": 8080,
         "retention_days": 7,                   # auto-delete videos older than this
-        "model_preset": "balanced",            # balanced | q8 | ltx
+        "model_preset": "turbo5b",             # turbo5b | balanced | q8 | ltx
         "comfy_clip_type": "wan",
         "models_dir": "models",
         "outputs_dir": "outputs",
@@ -60,8 +60,21 @@ PRESETS = {
     "ltx": [
         {"relpath": "diffusion_models/ltxv-2b-0.9.8-distilled-fp8.safetensors", "size_bytes": 4461695684},
     ],
+    # Wan2.2 TI2V-5B Turbo distilled — complete set 6,764,065,472 bytes (6.76 GB).
+    "turbo5b": [
+        {"relpath": "diffusion_models/Wan2_2-TI2V-5B-Turbo-Q3_K_S.gguf", "size_bytes": 2299566816},
+        {"relpath": "text_encoders/umt5-xxl-encoder-Q3_K_M.gguf",        "size_bytes": 3055097696},
+        {"relpath": "vae/wan2.2_vae.safetensors",                        "size_bytes": 1409400960},
+    ],
 }
 ORIENT_DIMS = {"landscape": (832, 480), "portrait": (480, 832), "square": (640, 640)}
+# Wan2.2 TI2V-5B (incl. Turbo) preferred sizes are 720p-class: 1280x704 / 704x1280.
+TURBO_DIMS = {"landscape": (1280, 704), "portrait": (704, 1280), "square": (960, 960)}
+
+def dims_for(orientation, preset=None):
+    preset = preset or CFG.get("model_preset", "balanced")
+    table = TURBO_DIMS if preset == "turbo5b" else ORIENT_DIMS
+    return table.get(orientation, table["landscape"])
 FPS = 16
 
 # ---------------------------------------------------------------- job store
@@ -154,7 +167,7 @@ def run_demo_job(job):
         if p >= 100: break
         time.sleep(0.15)
     # If ffmpeg exists, render an honest procedural sample file; else frontend canvas preview.
-    w, h = ORIENT_DIMS.get(job["orientation"], (832, 480))
+    w, h = dims_for(job["orientation"])
     fname = f"vidtipid_{job['id'][:8]}.mp4"
     made = False
     ffmpeg = shutil.which("ffmpeg")
@@ -178,7 +191,7 @@ def run_demo_job(job):
                     "width": w, "height": h, "message": "demo complete (install a model for real AI video)"})
 
 def finish_job_file(job, fname, demo=False):
-    w, h = ORIENT_DIMS.get(job["orientation"], (832, 480))
+    w, h = dims_for(job["orientation"])
     p = OUTPUTS_DIR / fname
     created = time.time()
     meta = {"prompt": job.get("prompt", ""), "negative_prompt": job.get("negative_prompt", ""),
@@ -209,23 +222,29 @@ def comfy_reachable(timeout=2.5):
         return False
 
 def build_wan_workflow(job):
-    w, h = ORIENT_DIMS.get(job["orientation"], (832, 480))
     preset = CFG.get("model_preset", "balanced")
-    files = {Path(f["relpath"]).name: f["relpath"] for f in PRESETS.get(preset, PRESETS["balanced"])}
-    unet = next((v for k, v in files.items() if k.endswith(".gguf") and "umt5" not in k), list(files.values())[0])
-    clip = next((v for k, v in files.items() if "umt5" in k), "")
-    vae = next((v for k, v in files.items() if k.endswith(".safetensors")), "wan_2.1_vae.safetensors")
+    w, h = dims_for(job["orientation"], preset)
+    # Wan2.2 Turbo is distilled: 4 steps, CFG 1, Euler/simple (per Turbo GGUF repo guidance).
+    # Wan2.1 presets use the model-card recipe: shift 8, CFG 6, UniPC/simple, requested steps.
+    if preset == "turbo5b":
+        shift, cfg, steps, sampler, scheduler = 5.0, 1.0, 4, "euler", "simple"
+    else:
+        shift, cfg, steps, sampler, scheduler = 8.0, 6.0, int(job.get("steps") or 24), "uni_pc", "simple"
+    files = [Path(f["relpath"]).name for f in PRESETS.get(preset, PRESETS["balanced"])]
+    unet = next((v for v in files if v.endswith(".gguf") and "umt5" not in v), files[0])
+    clip = next((v for v in files if "umt5" in v), "")
+    vae = next((v for v in files if v.endswith(".safetensors")), "wan2.2_vae.safetensors")
     return {
         "1":  {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet}},
         "2":  {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": CFG.get("comfy_clip_type", "wan")}},
         "3":  {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
-        "4":  {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8.0}},
+        "4":  {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": shift}},
         "5":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("prompt", "")}},
         "6":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("negative_prompt", "")}},
         "7":  {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames_for(job.get("duration") or 5), "batch_size": 1}},
         "8":  {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
-                 "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": int(job.get("steps") or 24),
-                 "cfg": 6.0, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}},
+                 "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": steps,
+                 "cfg": cfg, "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}},
         "9":  {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
         "10": {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": FPS, "bit_depth": 8}},
         "11": {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "mp4", "codec": "h264"}},

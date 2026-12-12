@@ -11,8 +11,8 @@ server for **7 days**, then auto-delete so storage never fills up.
 ## Quick start (on your server)
 
 ```bash
-# 1) Download the model — under 5 GB, shows live progress + resume
-python download_model.py --preset balanced        # 4.84 GB complete set
+# 1) Download the model — under 7 GB, shows live progress + resume
+python download_model.py --preset turbo5b         # 6.76 GB complete set (Wan2.2 Turbo 5B)
 python download_model.py --list                   # see all presets/sizes first
 
 # 2) Run a real generation backend (ComfyUI + ComfyUI-GGUF), or skip for DEMO mode
@@ -20,9 +20,9 @@ python download_model.py --list                   # see all presets/sizes first
 #    ComfyUI-GGUF: https://github.com/city96/ComfyUI-GGUF   (for .gguf models)
 
 # 3) Put the downloaded files where ComfyUI expects them (or symlink):
-#    models/diffusion_models/Wan2.1-T2V-1.3B-Q5_K_M.gguf
-#    models/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf
-#    models/vae/wan_2.1_vae.safetensors
+#    models/diffusion_models/Wan2_2-TI2V-5B-Turbo-Q3_K_S.gguf
+#    models/text_encoders/umt5-xxl-encoder-Q3_K_M.gguf
+#    models/vae/wan2.2_vae.safetensors
 #    -> copy/symlink these three folders into your ComfyUI/models/ folder.
 
 # 4) Tell VidTipid to use ComfyUI
@@ -35,8 +35,9 @@ python server.py                                  # http://YOUR-SERVER:8080
 No pip packages are needed for `server.py` or `download_model.py` (Python 3.10+ stdlib).
 For the fastest exports/downloads install `ffmpeg` on the server (used for fast-start MP4 in demo mode).
 
-Suggested server specs for the balanced preset: NVIDIA GPU with **8 GB+ VRAM**
-(6 GB works with CPU offload, slower), **10 GB+ free disk** (4.84 GB model + outputs).
+Suggested server specs for the Turbo 5B preset: NVIDIA GPU with **8 GB+ VRAM**
+recommended (the Turbo GGUF runs with CPU offload on smaller cards, slower),
+**12 GB+ free disk** (6.76 GB model + outputs).
 
 ---
 
@@ -44,7 +45,8 @@ Suggested server specs for the balanced preset: NVIDIA GPU with **8 GB+ VRAM**
 
 | Preset | Complete runnable set | License | Verdict |
 |---|---|---|---|
-| **Wan2.1 T2V 1.3B GGUF Q5 balanced** | **4.84 GB** (1.09 transformer + 3.50 text encoder + 0.25 VAE) | Apache-2.0 | ✅ **Recommended — free commercial self-hosting, no revenue cap** |
+| **Wan2.2 TI2V-5B Turbo GGUF Q3_K_S** | **6.76 GB** (2.30 transformer + 3.06 text encoder + 1.41 VAE) | Apache-2.0 | ✅ **Recommended — 720p-class, text+image-to-video, distilled 4-step Turbo, free commercial** |
+| Wan2.1 T2V 1.3B GGUF Q5 balanced | 4.84 GB (1.09 transformer + 3.50 text encoder + 0.25 VAE) | Apache-2.0 | ✅ Lighter alt — smallest download, 480p-class |
 | Wan2.1 T2V 1.3B GGUF Q8 set | 4.85 GB (1.54 + 3.06 + 0.25) | Apache-2.0 | ✅ Good alt — sharper transformer |
 | LTX-Video 2B distilled FP8 | 4.46 GB checkpoint only; ~11 GB complete | Lightricks (free < $10M revenue) | ⚠️ Fastest drafts, but breaks the under-5GB-complete rule |
 | Seedance 1.0/1.5 Pro | **Not downloadable** | Closed paid API | ❌ Cannot self-host. Quality ceiling reference only |
@@ -55,8 +57,11 @@ text encoder is stored in full precision. The GGUF quantizations above are the
 standard community quantizations of the same Apache-2.0 weights — that is how a
 complete, runnable set legitimately fits under 5 GB.
 
-Generation defaults match the model card: 832×480 landscape / 480×832 portrait,
-CFG 6, shift 8, 16 fps, 49/81/161 frames for 3/5/10 seconds.
+Generation defaults: Turbo preset uses its distilled recipe — 4 steps, CFG 1,
+Euler/simple, shift 5, 1280×704 landscape / 704×1280 portrait, 16 fps,
+49/81/161 frames for 3/5/10 seconds. Wan2.1 presets use the model-card recipe
+(requested steps, CFG 6, UniPC/simple, shift 8, 832×480 / 480×832).
+Tip: a 0.8× latent multiplier can reduce Turbo oversaturation (ComfyUI node).
 
 ---
 

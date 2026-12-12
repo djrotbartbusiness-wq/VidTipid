@@ -11,9 +11,9 @@ var state = {
   localTimer: null, demoAnim: null, lastMilestone: -1
 };
 var ORIENT = {
-  landscape: {w:832, h:480,  label:"LANDSCAPE 16:9"},
-  portrait:  {w:480, h:832,  label:"PORTRAIT 9:16"},
-  square:    {w:640, h:640,  label:"SQUARE 1:1"}
+  landscape: {w:1280, h:704,  label:"LANDSCAPE 16:9"},
+  portrait:  {w:704,  h:1280, label:"PORTRAIT 9:16"},
+  square:    {w:960,  h:960,  label:"SQUARE 1:1"}
 };
 var QUALITY_STEPS = {turbo:12, balanced:24, max:40};
 var STAGE_MSGS = [
@@ -366,12 +366,12 @@ $("#refreshGalleryBtn").addEventListener("click", function(){ loadGallery(); toa
 
 /* ---------------- models page ---------------- */
 var MODEL_CARDS = [
-  {name:"WAN2.1 T2V 1.3B — GGUF Q5 BALANCED SET", badge:"★ RECOMMENDED", rec:true,
-   specs:["Complete set: 4.84 GB (4.51 GiB) — under 5 GB ✓","Transformer Q5_K_M 1.09 GB + text encoder Q4_K_S 3.50 GB + VAE 0.25 GB","480p native · 5s/81 frames · portrait + landscape","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
-   verdict:"GOOD — best verified under-5GB complete set. The default pick for VidTipid."},
-  {name:"WAN2.1 T2V 1.3B — GGUF Q8 TRANSFORMER SET", badge:"ALT PICK",
-   specs:["Complete set: 4.85 GB — under 5 GB ✓","Transformer Q8_0 1.54 GB + text encoder Q3_K_M 3.06 GB + VAE 0.25 GB","Same speed class; encoder is more quantized","License: Apache-2.0 — free commercial self-host"],
-   verdict:"GOOD — sharper transformer, slightly weaker prompt following. Pick if motion quality matters most."},
+  {name:"WAN2.2 TI2V-5B TURBO — GGUF Q3_K_S SET", badge:"★ RECOMMENDED", rec:true,
+   specs:["Complete set: 6.76 GB — under 7 GB ✓","Transformer Turbo Q3_K_S 2.30 GB + text encoder Q3_K_M 3.06 GB + Wan2.2 VAE 1.41 GB","720p-class 1280×704 / 704×1280 · text + image-to-video · distilled 4 steps, CFG 1","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
+   verdict:"GOOD — best quality verified under 7GB, and Turbo makes it fast. The default pick for VidTipid."},
+  {name:"WAN2.1 T2V 1.3B — GGUF Q5 BALANCED SET", badge:"LIGHTER PICK",
+   specs:["Complete set: 4.84 GB (4.51 GiB) — under 5 GB ✓","Transformer Q5_K_M 1.09 GB + text encoder Q4_K_S 3.50 GB + VAE 0.25 GB","480p class · 5s/81 frames · lightest VRAM load of the picks","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
+   verdict:"GOOD — smallest download and lightest server. Pick if your GPU/disk is small."},
   {name:"LTX-VIDEO 2B DISTILLED FP8", badge:"FASTEST", bad:true,
    specs:["Checkpoint file alone: 4.46 GB","Complete runnable set: ~11 GB (needs separate T5 encoder)","Distilled few-step: fastest drafts of the three","License: Lightricks — free only under $10M annual revenue"],
    verdict:"MIXED — great speed, but breaks your under-5GB-complete rule and has a revenue-gated license. Not the default."},

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VIDTIPID — Budget Arcade AI Video Generator | RTBRT Studios</title>
-<meta name="description" content="VidTipid by RTBRT Studios: a free, self-hosted AI video generator with arcade style. Under-5GB open model, portrait and landscape video, 7-day auto cleanup.">
+<meta name="description" content="VidTipid by RTBRT Studios: a free, self-hosted AI video generator with arcade style. Open model under 7GB, portrait and landscape video, 7-day auto cleanup.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -34,7 +34,7 @@
 </header>
 
 <div class="marquee" aria-hidden="true"><div class="marquee-track" id="marqueeTrack">
-  <span>FREE SELF-HOSTED AI VIDEO ★ UNDER 5GB MODEL ★ PORTRAIT + LANDSCAPE ★ VIDEOS AUTO-DELETE AFTER 7 DAYS ★ NO API FEES ★ MADE BY RTBRT STUDIOS ★ INSERT COIN ★&nbsp;</span>
+  <span>FREE SELF-HOSTED AI VIDEO ★ UNDER 7GB MODEL ★ PORTRAIT + LANDSCAPE ★ VIDEOS AUTO-DELETE AFTER 7 DAYS ★ NO API FEES ★ MADE BY RTBRT STUDIOS ★ INSERT COIN ★&nbsp;</span>
 </div></div>
 
 <div id="demoBanner" class="demo-banner" hidden>OFFLINE DEMO MODE — the site is running without the server. Start <code>python server.py</code> on your server for real generations. Previews below are animated placeholders, not AI output.</div>
@@ -62,7 +62,7 @@
       </svg>
       <h1 class="hero-title glitch" data-text="VIDTIPID">VIDTIPID</h1>
       <p class="hero-sub">AI VIDEO GENERATOR CABINET</p>
-      <p class="hero-tag">Type a prompt. Pick portrait or landscape. Get a video — on <b>your own server</b>, with a model that is <b>free to use</b> and fits in <b>under 5 GB</b>.</p>
+      <p class="hero-tag">Type a prompt. Pick portrait or landscape. Get a video — on <b>your own server</b>, with a model that is <b>free to use</b> and fits in <b>under 7 GB</b>.</p>
       <div class="hero-cta">
         <button class="btn btn-big btn-pink" data-nav="create">▶ PRESS START — GENERATE</button>
         <button class="btn btn-big btn-cyan" data-nav="models">VIEW MODELS [+]</button>
@@ -82,8 +82,8 @@
       <div class="tablewrap"><table class="hiscore">
         <thead><tr><th>MODEL</th><th>RUNNABLE SET SIZE</th><th>LICENSE</th><th>VERDICT</th></tr></thead>
         <tbody>
-          <tr class="row-win"><td>Wan2.1 T2V 1.3B — GGUF Q5 balanced set</td><td>4.84 GB</td><td>Apache-2.0 (free commercial)</td><td>★ BEST UNDER 5GB — RECOMMENDED</td></tr>
-          <tr><td>Wan2.1 T2V 1.3B — GGUF Q8 transformer set</td><td>4.85 GB</td><td>Apache-2.0 (free commercial)</td><td>GOOD — sharper transformer, weaker text encoder</td></tr>
+          <tr class="row-win"><td>Wan2.2 TI2V-5B Turbo — GGUF Q3_K_S set</td><td>6.76 GB</td><td>Apache-2.0 (free commercial)</td><td>★ BEST UNDER 7GB — RECOMMENDED (720p-class, 4-step Turbo)</td></tr>
+          <tr><td>Wan2.1 T2V 1.3B — GGUF Q5 balanced set</td><td>4.84 GB</td><td>Apache-2.0 (free commercial)</td><td>GOOD — smallest download, lightest server (480p-class)</td></tr>
           <tr><td>LTX-Video 2B distilled FP8</td><td>4.46 GB checkpoint only (~11 GB complete)</td><td>Lightricks — free under $10M revenue</td><td>FASTEST, but breaks the 5GB-complete rule</td></tr>
           <tr><td>Seedance 1.0 / 1.5 Pro (ByteDance)</td><td>NOT DOWNLOADABLE</td><td>Closed API only — paid per video</td><td>NOT self-hostable. Quality ceiling reference only</td></tr>
           <tr><td>CogVideoX-2B / Wan2.2-5B / Mochi</td><td>Over 5 GB complete</td><td>Mixed</td><td>SKIP for this cabinet</td></tr>
@@ -114,9 +114,9 @@
 
         <label class="flabel">ORIENTATION</label>
         <div class="seg-toggle" id="orientationToggle" role="radiogroup" aria-label="Orientation">
-          <button type="button" data-orient="landscape" class="segbtn is-on" role="radio" aria-checked="true">▭ LANDSCAPE 16:9 · 832×480</button>
-          <button type="button" data-orient="portrait" class="segbtn" role="radio" aria-checked="false">▯ PORTRAIT 9:16 · 480×832</button>
-          <button type="button" data-orient="square" class="segbtn" role="radio" aria-checked="false">▢ SQUARE 1:1 · 640×640</button>
+          <button type="button" data-orient="landscape" class="segbtn is-on" role="radio" aria-checked="true">▭ LANDSCAPE 16:9 · 1280×704</button>
+          <button type="button" data-orient="portrait" class="segbtn" role="radio" aria-checked="false">▯ PORTRAIT 9:16 · 704×1280</button>
+          <button type="button" data-orient="square" class="segbtn" role="radio" aria-checked="false">▢ SQUARE 1:1 · 960×960</button>
         </div>
 
         <div class="form-row">
@@ -157,7 +157,7 @@
           <div class="stage-head"><span class="stage-dot"></span><span id="stageLabel">READY — INSERT PROMPT</span><span class="stage-mode" id="stageMode">DEMO STAGE</span></div>
           <div class="screen" id="screenBox">
             <video id="resultVideo" controls loop playsinline hidden></video>
-            <canvas id="demoCanvas" width="832" height="480" hidden></canvas>
+            <canvas id="demoCanvas" width="1280" height="704" hidden></canvas>
             <div class="screen-empty" id="screenEmpty">
               <svg class="screen-logo" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#ff2e88" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600"/></svg>
               <p>NO SIGNAL<br><span class="hint">your video will appear here</span></p>
@@ -245,7 +245,7 @@
       </div>
       <p class="fineprint">Downloads run on your server with the included <code>download_model.py</code> (shows live GB, %, speed and ETA in the terminal, with resume). This page then watches the <code>models/</code> folder and reports exactly what is present and how many GB are used.</p>
       <div class="result-actions">
-        <button class="btn btn-pink" id="copyDlCmd" type="button">COPY: python download_model.py --preset balanced</button>
+        <button class="btn btn-pink" id="copyDlCmd" type="button">COPY: python download_model.py --preset turbo5b</button>
         <button class="btn btn-cyan" data-nav="server" type="button">SEE SERVER STATUS</button>
       </div>
     </div>
@@ -268,7 +268,7 @@
     <div class="panel">
       <h3 class="panel-title-sm">HOW TO HOST (3 STEPS)</h3>
       <ol class="steps">
-        <li>On the server: <code>python download_model.py --preset balanced</code> — watch the progress bars. Total: <b>4.84 GB</b>.</li>
+        <li>On the server: <code>python download_model.py --preset turbo5b</code> — watch the progress bars. Total: <b>6.76 GB</b>.</li>
         <li>Run ComfyUI with ComfyUI-GGUF and point it at the downloaded <code>models/</code> files (README has exact folders).</li>
         <li>Run <code>python server.py</code>, open <code>http://YOUR-SERVER:8080</code>. Done — free generations forever, videos auto-delete after 7 days.</li>
       </ol>

@@ -7,7 +7,8 @@ resume support, and size verification. Run this ON YOUR SERVER.
 
 Usage:
   python download_model.py --list
-  python download_model.py --preset balanced     # 4.84 GB complete set (recommended)
+  python download_model.py --preset turbo5b      # 6.76 GB complete set (recommended)
+  python download_model.py --preset balanced     # 4.84 GB complete set (lighter alt)
   python download_model.py --preset q8           # 4.85 GB complete set
   python download_model.py --preset ltx          # 4.46 GB checkpoint only (see warning)
   python download_model.py --preset balanced --dest ./models
@@ -39,11 +40,21 @@ PRESETS = {
         ("Lightricks/LTX-Video", "ltxv-2b-0.9.8-distilled-fp8.safetensors",
          "diffusion_models/ltxv-2b-0.9.8-distilled-fp8.safetensors", 4461695684),
     ],
+    # Wan2.2 TI2V-5B Turbo (distilled, 4-step/CFG1) — complete set 6.76 GB, under 7 GB.
+    "turbo5b": [
+        ("hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF", "Wan2_2-TI2V-5B-Turbo-Q3_K_S.gguf",
+         "diffusion_models/Wan2_2-TI2V-5B-Turbo-Q3_K_S.gguf", 2299566816),
+        ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q3_K_M.gguf",
+         "text_encoders/umt5-xxl-encoder-Q3_K_M.gguf", 3055097696),
+        ("QuantStack/Wan2.2-TI2V-5B-GGUF", "VAE/Wan2.2_VAE.safetensors",
+         "vae/wan2.2_vae.safetensors", 1409400960),
+    ],
 }
 LICENSES = {
     "balanced": "Apache-2.0 (Wan2.1 base) — free commercial self-hosting, no revenue cap",
     "q8": "Apache-2.0 (Wan2.1 base) — free commercial self-hosting, no revenue cap",
     "ltx": "Lightricks Open Weights — free only under $10M annual revenue; checkpoint only, needs a separate text encoder (complete set ~11 GB, over your 5 GB rule)",
+    "turbo5b": "Apache-2.0 (Wan2.2 TI2V-5B Turbo GGUF) — free commercial self-hosting; 720p-class, 4-step CFG1 distilled, text+image-to-video",
 }
 
 def human(n):
@@ -104,7 +115,7 @@ def download_file(url, dest: Path, expected: int):
 
 def main():
     ap = argparse.ArgumentParser(description="VidTipid model downloader (RTBRT Studios)")
-    ap.add_argument("--preset", choices=["balanced", "q8", "ltx"], default="balanced")
+    ap.add_argument("--preset", choices=["balanced", "q8", "ltx", "turbo5b"], default="turbo5b")
     ap.add_argument("--dest", default=str(Path(__file__).resolve().parent / "models"))
     ap.add_argument("--list", action="store_true", help="list presets/sizes and exit")
     args = ap.parse_args()
@@ -118,7 +129,8 @@ def main():
             for repo, rp, local, size in files:
                 print(f"      {human(size):>10s}  {repo}/{rp}  ->  models/{local}")
         print("\nNote: 'ltx' total is the checkpoint only; its complete runnable set needs a separate")
-        print("text encoder and exceeds 5 GB. 'balanced' and 'q8' are COMPLETE runnable sets under 5 GB.")
+        print("text encoder and exceeds 5 GB. 'balanced'/'q8' are COMPLETE sets under 5 GB;")
+        print("'turbo5b' is a COMPLETE Wan2.2-5B Turbo set under 7 GB (6.76 GB).")
         return 0
 
     files = PRESETS[args.preset]
