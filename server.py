@@ -2,8 +2,8 @@
 """VidTipid server — by RTBRT Studios.
 
 Zero-dependency (Python 3.10+ stdlib only) web server for the VidTipid arcade
-AI video cabinet. Serves the site, runs generation jobs (demo engine or a real
-ComfyUI backend on the same server), stores videos, and AUTO-DELETES every
+AI video cabinet (FINAL release — no demo mode). Serves the site, runs real
+generation jobs through a ComfyUI backend on the same server, stores videos, and AUTO-DELETES every
 video older than 7 days so server storage never fills up.
 
 Run:  python server.py        ->  http://0.0.0.0:8080
@@ -20,7 +20,7 @@ CONFIG_PATH = BASE / "config.json"
 
 def load_config():
     cfg = {
-        "engine": "demo",                      # "demo" | "comfyui"
+        "engine": "comfyui",                   # FINAL: real model only ("comfyui"). Demo mode removed.
         "device": "cpu",                       # "cpu" = RAM/CPU generation (no GPU) | "gpu"
         "comfy_launch": "python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188",
         "comfy_url": "http://127.0.0.1:8188",  # ComfyUI running on this server
@@ -46,6 +46,7 @@ OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 RETENTION_SEC = int(float(CFG.get("retention_days", 7)) * 86400)
+APP_VERSION = "1.0.0"  # final release: no demo/test mode — real ComfyUI generation only
 MIN_RAM_OK = 8 * 1024 ** 3  # below this the 6.76 GB Turbo set cannot load reliably
 
 def total_ram_bytes():
@@ -183,55 +184,29 @@ def frames_for(duration):
     n = int(duration * FPS) + 1
     return ((n - 1) // 4) * 4 + 1  # 4n+1 frames
 
-def run_demo_job(job):
-    steps = int(job.get("steps") or 24)
-    duration = int(job.get("duration") or 5)
-    total = 3.0 + steps * 0.22 + duration * 0.8
-    t0 = time.time()
-    while True:
-        p = min(100.0, (time.time() - t0) / total * 100)
-        stage = "queued" if p < 8 else "loading" if p < 20 else "diffusing" if p < 82 else "decoding" if p < 94 else "exporting"
-        job.update({"status": "running", "progress": p, "stage": stage,
-                    "message": f"demo engine rendering… {stage}"})
-        if p >= 100: break
-        time.sleep(0.15)
-    # If ffmpeg exists, render an honest procedural sample file; else frontend canvas preview.
-    w, h = dims_for(job["orientation"])
-    fname = f"vidtipid_{job['id'][:8]}.mp4"
-    made = False
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg:
-        prompt = re.sub(r"[^A-Za-z0-9 ]+", " ", (job.get("prompt") or ""))[:64].strip()
-        text = prompt.replace("'", "").replace(":", " ")
-        try:
-            cmd = [ffmpeg, "-y", "-f", "lavfi",
-                   "-i", f"color=c=0x2a0066:s={w}x{h}:r={FPS}:d={duration}",
-                   "-vf", f"drawtext=text='{text}':fontcolor=white:fontsize=28:x=(w-text_w)/2:y=(h-text_h)-40:box=1:boxcolor=black@0.6",
-                   "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                   "-movflags", "+faststart", str(OUTPUTS_DIR / fname)]
-            subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-            made = (OUTPUTS_DIR / fname).exists()
-        except Exception as e:
-            log_line(f"demo ffmpeg sample failed ({e}); falling back to canvas preview")
-    if made:
-        finish_job_file(job, fname, demo=True)
-    else:
-        job.update({"status": "done", "progress": 100, "stage": "done", "demo": True,
-                    "width": w, "height": h, "message": "demo complete (install a model for real AI video)"})
+class ComfyError(Exception):
+    """ComfyUI-side problem with a user-readable explanation (never a silent fallback)."""
+    pass
 
-def finish_job_file(job, fname, demo=False):
+def _enum_options(oi, cls, inp):
+    try:
+        return list(oi.get(cls, {}).get("input", {}).get("required", {}).get(inp, [[]])[0])
+    except Exception:
+        return []
+
+def finish_job_file(job, fname):
     w, h = dims_for(job["orientation"])
     p = OUTPUTS_DIR / fname
     created = time.time()
     meta = {"prompt": job.get("prompt", ""), "negative_prompt": job.get("negative_prompt", ""),
             "orientation": job["orientation"], "width": w, "height": h,
             "duration": job.get("duration"), "steps": job.get("steps"),
-            "seed": job.get("seed"), "created_at": created, "demo": demo}
+            "seed": job.get("seed"), "created_at": created}
     try:
         p.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
     except OSError:
         pass
-    job.update({"status": "done", "progress": 100, "stage": "done", "demo": demo,
+    job.update({"status": "done", "progress": 100, "stage": "done",
                 "filename": fname, "video_url": "/outputs/" + quote(fname),
                 "width": w, "height": h, "expires_at": created + RETENTION_SEC,
                 "size_bytes": p.stat().st_size if p.exists() else 0,
@@ -241,8 +216,24 @@ def comfy_request(path, data=None, timeout=30):
     url = CFG["comfy_url"].rstrip("/") + path
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        detail = raw[:600]
+        try:
+            parsed = json.loads(raw)
+            parts = []
+            msg = (parsed.get("error") or {}).get("message")
+            if msg: parts.append(str(msg))
+            for nid, nd in (parsed.get("node_errors") or {}).items():
+                for er in (nd.get("errors") or []):
+                    parts.append(f"node {nid}: {er.get('message','')} {er.get('details','')}".strip())
+            if parts: detail = " | ".join(p for p in parts if p)[:800]
+        except Exception:
+            pass
+        raise ComfyError(f"HTTP {e.code} from ComfyUI{path}: {detail}")
 
 def comfy_reachable(timeout=2.5):
     try:
@@ -250,7 +241,12 @@ def comfy_reachable(timeout=2.5):
     except Exception:
         return False
 
-def build_wan_workflow(job):
+def resolve_workflow(job, oi):
+    """Build the ComfyUI workflow verified against THIS ComfyUI's /object_info.
+
+    Raises ComfyError with an exact, actionable message when a node or model
+    file is missing — the final build never falls back to a fake demo result.
+    """
     preset = CFG.get("model_preset", "balanced")
     w, h = dims_for(job["orientation"], preset)
     # Wan2.2 Turbo is distilled: 4 steps, CFG 1, Euler/simple (per Turbo GGUF repo guidance).
@@ -263,38 +259,96 @@ def build_wan_workflow(job):
     unet = next((v for v in files if v.endswith(".gguf") and "umt5" not in v), files[0])
     clip = next((v for v in files if "umt5" in v), "")
     vae = next((v for v in files if v.endswith(".safetensors")), "wan2.2_vae.safetensors")
-    return {
+
+    unet_opts = _enum_options(oi, "UnetLoaderGGUF", "unet_name")
+    if not unet_opts:
+        raise ComfyError("ComfyUI-GGUF is not installed (UnetLoaderGGUF node missing). Clone city96/ComfyUI-GGUF into ComfyUI/custom_nodes, then restart ComfyUI.")
+    if unet not in unet_opts:
+        raise ComfyError(f"ComfyUI cannot see {unet}. Put it in ComfyUI/models/diffusion_models/ and restart ComfyUI. Visible UNET files: {unet_opts[:6]}")
+    clip_opts = _enum_options(oi, "CLIPLoaderGGUF", "clip_name")
+    if not clip_opts:
+        raise ComfyError("CLIPLoaderGGUF node missing — ComfyUI-GGUF is not installed. Clone city96/ComfyUI-GGUF into ComfyUI/custom_nodes and restart ComfyUI.")
+    if clip not in clip_opts:
+        raise ComfyError(f"ComfyUI cannot see text encoder {clip}. Put it in ComfyUI/models/text_encoders/ and restart ComfyUI. Visible: {clip_opts[:6]}")
+    type_opts = _enum_options(oi, "CLIPLoaderGGUF", "type")
+    clip_type = CFG.get("comfy_clip_type", "wan")
+    if type_opts and clip_type not in type_opts:
+        wan_opts = [o for o in type_opts if "wan" in str(o).lower()]
+        if wan_opts:
+            clip_type = wan_opts[0]
+        else:
+            raise ComfyError(f"CLIPLoaderGGUF type '{clip_type}' is not available. Valid types: {type_opts}")
+    vae_opts = _enum_options(oi, "VAELoader", "vae_name")
+    if vae not in vae_opts:
+        raise ComfyError(f"ComfyUI cannot see VAE {vae}. Put it in ComfyUI/models/vae/ and restart ComfyUI. Visible: {vae_opts[:6]}")
+    if "EmptyHunyuanLatentVideo" not in oi:
+        raise ComfyError("EmptyHunyuanLatentVideo node missing — this ComfyUI is too old for Wan video. Update ComfyUI (git pull in the ComfyUI folder) and restart it.")
+    sampler_opts = _enum_options(oi, "KSampler", "sampler_name")
+    if sampler_opts and sampler not in sampler_opts:
+        sampler = "euler" if "euler" in sampler_opts else sampler_opts[0]
+    sched_opts = _enum_options(oi, "KSampler", "scheduler")
+    if sched_opts and scheduler not in sched_opts:
+        scheduler = "simple" if "simple" in sched_opts else sched_opts[0]
+
+    wf = {
         "1":  {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet}},
-        "2":  {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": CFG.get("comfy_clip_type", "wan")}},
+        "2":  {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": clip_type}},
         "3":  {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
-        "4":  {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": shift}},
         "5":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("prompt", "")}},
         "6":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("negative_prompt", "")}},
         "7":  {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames_for(job.get("duration") or 5), "batch_size": 1}},
-        "8":  {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
-                 "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": steps,
-                 "cfg": cfg, "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}},
         "9":  {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-        "10": {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": FPS, "bit_depth": 8}},
-        "11": {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "mp4", "codec": "h264"}},
     }
+    if "ModelSamplingSD3" in oi:
+        wf["4"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": shift}}
+        model_link = ["4", 0]
+    else:
+        model_link = ["1", 0]
+    wf["8"] = {"class_type": "KSampler", "inputs": {"model": model_link, "positive": ["5", 0], "negative": ["6", 0],
+             "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": steps,
+             "cfg": cfg, "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}}
+    if "SaveVideo" in oi and "CreateVideo" in oi:
+        wf["10"] = {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": FPS, "bit_depth": 8}}
+        wf["11"] = {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "mp4", "codec": "h264"}}
+    elif "VHS_VideoCombine" in oi:
+        wf["10"] = {"class_type": "VHS_VideoCombine", "inputs": {"images": ["9", 0], "frame_rate": FPS, "loop_count": 0,
+                    "filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "video/h264-mp4", "save_output": True}}
+    else:
+        raise ComfyError("No video save node in ComfyUI. Update ComfyUI to a recent version (needs SaveVideo + CreateVideo), or install ComfyUI-VideoHelperSuite — then restart ComfyUI.")
+    return wf
 
 def run_comfy_job(job):
     t0 = time.time()
     job.update({"status": "running", "stage": "loading", "progress": 6,
-                "message": "sending job to ComfyUI on this server…"})
+                "message": "contacting ComfyUI on this server…"})
     try:
-        resp = comfy_request("/prompt", {"prompt": build_wan_workflow(job), "client_id": "vidtipid-" + job["id"][:8]})
-        pid = resp["prompt_id"]
+        oi = comfy_request("/object_info", timeout=15)
     except Exception as e:
         hint = f" Start ComfyUI with: {CFG.get('comfy_launch', 'python main.py --cpu --lowvram')}" if str(CFG.get("device", "")).lower() == "cpu" else ""
         job.update({"status": "error", "error": f"ComfyUI unreachable at {CFG['comfy_url']}: {e}.{hint}", "stage": "loading"})
         return
+    try:
+        workflow = resolve_workflow(job, oi)
+    except ComfyError as e:
+        job.update({"status": "error", "error": str(e), "stage": "loading"})
+        return
+    try:
+        resp = comfy_request("/prompt", {"prompt": workflow, "client_id": "vidtipid-" + job["id"][:8]})
+        pid = resp["prompt_id"]
+    except ComfyError as e:
+        job.update({"status": "error", "error": f"ComfyUI rejected the workflow: {e}", "stage": "loading"})
+        return
+    except Exception as e:
+        job.update({"status": "error", "error": f"could not queue job in ComfyUI: {e}", "stage": "loading"})
+        return
     while True:
+        if time.time() - t0 > 6 * 3600:
+            job.update({"status": "error", "error": "Timed out after 6 hours waiting for ComfyUI. Check the ComfyUI console — on CPU-only machines a render can be extremely slow or run out of memory.", "stage": "diffusing"})
+            return
         time.sleep(1.0)
         elapsed = time.time() - t0
         job.update({"progress": min(92.0, 10 + elapsed * 1.6), "stage": "diffusing",
-                    "message": "ComfyUI is rendering frames… (progress estimated until done)"})
+                    "message": "ComfyUI is rendering frames with your model… (progress estimated until done)"})
         try:
             hist = comfy_request(f"/history/{pid}", timeout=5)
         except Exception:
@@ -303,26 +357,38 @@ def run_comfy_job(job):
             continue
         entry = hist[pid]
         if entry.get("status", {}).get("status_str") == "error":
-            job.update({"status": "error", "error": "ComfyUI reported a node error. Check the ComfyUI console.", "stage": "diffusing"})
+            texts = []
+            for m in entry.get("status", {}).get("messages", []) or []:
+                try:
+                    mtype, mdata = m[0], m[1]
+                    if mtype in ("error", "execution_error"):
+                        texts.append(str((mdata or {}).get("exception_message") or mdata)[:300])
+                except Exception:
+                    continue
+            detail = " | ".join(t for t in texts if t) or "check the ComfyUI console"
+            job.update({"status": "error", "error": f"ComfyUI execution error: {detail}", "stage": "diffusing"})
             return
         outputs = entry.get("outputs", {})
         video_ref = None
-        for node_out in outputs.values():
-            for v in node_out.get("videos", []) or []:
-                video_ref = v; break
+        for key in ("videos", "gifs"):
+            for node_out in outputs.values():
+                for v in node_out.get(key, []) or []:
+                    video_ref = v; break
+                if video_ref: break
             if video_ref: break
         if video_ref:
             fname = f"vidtipid_{job['id'][:8]}.mp4"
-            q = f"?filename={quote(video_ref['filename'])}&subfolder={quote(video_ref.get('subfolder',''))}&type=output"
+            q = (f"?filename={quote(video_ref['filename'])}&subfolder={quote(video_ref.get('subfolder',''))}"
+                 f"&type={quote(video_ref.get('type', 'output'))}")
             job.update({"stage": "exporting", "progress": 96, "message": "copying finished video to VidTipid gallery…"})
             try:
-                with urllib.request.urlopen(CFG["comfy_url"].rstrip("/") + "/view" + q, timeout=120) as r:
+                with urllib.request.urlopen(CFG["comfy_url"].rstrip("/") + "/view" + q, timeout=300) as r:
                     data = r.read()
                 (OUTPUTS_DIR / fname).write_bytes(data)
             except Exception as e:
                 job.update({"status": "error", "error": f"could not fetch video from ComfyUI: {e}", "stage": "exporting"})
                 return
-            finish_job_file(job, fname, demo=False)
+            finish_job_file(job, fname)
             return
 
 def worker_loop():
@@ -338,7 +404,8 @@ def worker_loop():
             if CFG.get("engine") == "comfyui":
                 run_comfy_job(job)
             else:
-                run_demo_job(job)
+                job.update({"status": "error", "stage": "loading",
+                            "error": "VidTipid FINAL has no demo mode. Set \"engine\": \"comfyui\" in config.json, start ComfyUI, then restart VidTipid."})
         except Exception as e:
             job.update({"status": "error", "error": str(e)})
         log_line(f"job {job_id[:8]} finished: status={job.get('status')}")
@@ -350,7 +417,7 @@ MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
         ".json": "application/json", ".mp4": "video/mp4", ".log": "text/plain; charset=utf-8"}
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "VidTipid/1.0 (RTBRT Studios)"
+    server_version = "VidTipid/1.0.0-final (RTBRT Studios)"
     def log_message(self, fmt, *args):  # quieter console
         sys.stderr.write("[http] " + (fmt % args) + "\n")
 
@@ -406,7 +473,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path = u.path
         if path == "/api/health":
-            return self.send_json({"ok": True, "engine": CFG.get("engine", "demo"),
+            return self.send_json({"ok": True, "engine": CFG.get("engine", "comfyui"),
+                                   "version": APP_VERSION, "device": CFG.get("device", "gpu"),
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
         if path == "/api/gallery":
             items = outputs_stats()
@@ -424,7 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             try: du = shutil.disk_usage(BASE)
             except OSError: du = None
             return self.send_json({
-                "engine": CFG.get("engine", "demo"),
+                "engine": CFG.get("engine", "comfyui"),
+                "version": APP_VERSION,
                 "device": CFG.get("device", "gpu"),
                 "ram_total_bytes": total_ram_bytes(),
                 "ram_ok": total_ram_bytes() >= MIN_RAM_OK,
@@ -446,7 +515,7 @@ class Handler(BaseHTTPRequestHandler):
             if not job: return self.send_json({"error": "job not found"}, 404)
             return self.send_json({k: job.get(k) for k in
                 ("id","status","progress","stage","message","error","prompt","orientation",
-                 "width","height","seed","filename","video_url","expires_at","size_bytes","demo")})
+                 "width","height","seed","filename","video_url","expires_at","size_bytes")})
         if path.startswith("/outputs/"):
             name = Path(path[len("/outputs/"):]).name
             want_download = parse_qs(u.query).get("download", [""])[0] in ("1", "true")
@@ -501,7 +570,7 @@ class Handler(BaseHTTPRequestHandler):
                    "message": "queued behind other players…"}
             with JOBS_LOCK: JOBS[job_id] = job
             with QUEUE_LOCK: JOB_QUEUE.append(job_id)
-            return self.send_json({"job_id": job_id, "demo": CFG.get("engine") != "comfyui"})
+            return self.send_json({"job_id": job_id, "version": APP_VERSION})
         if u.path == "/api/cleanup":
             result = cleanup_sweep("manual")
             return self.send_json({"ok": True, **result})
@@ -522,7 +591,10 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     print("=" * 62, flush=True)
-    print("  VIDTIPID cabinet starting — RTBRT Studios", flush=True)
+    print(f"  VIDTIPID v{APP_VERSION} FINAL cabinet starting — RTBRT Studios (no demo mode)", flush=True)
+    if CFG.get("engine") != "comfyui":
+        print("  WARNING: engine is not 'comfyui' — generation is DISABLED in the final build.", flush=True)
+        print("  WARNING: set \"engine\": \"comfyui\" in config.json and restart.", flush=True)
     print(f"  engine={CFG.get('engine')}  device={CFG.get('device')}  preset={CFG.get('model_preset')}  "
           f"retention={CFG.get('retention_days')}d  port={CFG['port']}", flush=True)
     _ram = total_ram_bytes()
@@ -530,7 +602,7 @@ def main():
     if 0 < _ram < MIN_RAM_OK:
         print("  WARNING: under 8 GiB RAM — the 6.76 GB Turbo model set cannot load reliably.", flush=True)
         print("  WARNING: CPU/RAM generation needs 8 GiB minimum (16 GiB recommended).", flush=True)
-        print("  WARNING: with ~1 GiB RAM generation will NOT work; upgrade RAM or use demo mode.", flush=True)
+        print("  WARNING: with ~1 GiB RAM generation will NOT work; upgrade RAM (8 GiB min) first.", flush=True)
     if str(CFG.get("device", "")).lower() == "cpu":
         print(f"  CPU/RAM mode: start ComfyUI with: {CFG.get('comfy_launch')}", flush=True)
     print(f"  open http://{CFG['host']}:{CFG['port']}  (use 127.0.0.1:{CFG['port']} on this machine)", flush=True)

@@ -37,7 +37,7 @@
   <span>FREE SELF-HOSTED AI VIDEO ★ UNDER 7GB MODEL ★ PORTRAIT + LANDSCAPE ★ VIDEOS AUTO-DELETE AFTER 7 DAYS ★ NO API FEES ★ MADE BY RTBRT STUDIOS ★ INSERT COIN ★&nbsp;</span>
 </div></div>
 
-<div id="demoBanner" class="demo-banner" hidden>OFFLINE DEMO MODE — the site is running without the server. Start <code>python server.py</code> on your server for real generations. Previews below are animated placeholders, not AI output.</div>
+<div id="demoBanner" class="demo-banner" hidden>SERVER OFFLINE — FINAL build has no demo mode and cannot generate without <code>server.py</code> + ComfyUI. Start both on this origin, then reload.</div>
 
 <main id="app">
   <!-- ============ HOME / LANDING ============ -->
@@ -154,10 +154,9 @@
 
       <div class="stage-col">
         <div class="panel stage-panel">
-          <div class="stage-head"><span class="stage-dot"></span><span id="stageLabel">READY — INSERT PROMPT</span><span class="stage-mode" id="stageMode">DEMO STAGE</span></div>
+          <div class="stage-head"><span class="stage-dot"></span><span id="stageLabel">READY — INSERT PROMPT</span><span class="stage-mode" id="stageMode">LIVE SERVER</span></div>
           <div class="screen" id="screenBox">
             <video id="resultVideo" controls loop playsinline hidden></video>
-            <canvas id="demoCanvas" width="832" height="480" hidden></canvas>
             <div class="screen-empty" id="screenEmpty">
               <svg class="screen-logo" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#ff2e88" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600"/></svg>
               <p>NO SIGNAL<br><span class="hint">your video will appear here</span></p>

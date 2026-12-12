@@ -7,8 +7,8 @@ var Snd = window.VT.Sound;
 
 var state = {
   page: "home", orientation: "landscape", credits: 0, serverOnline: false,
-  engine: "demo", currentJob: null, currentVideo: null, pollTimer: null,
-  localTimer: null, demoAnim: null, lastMilestone: -1
+  engine: "comfyui", currentJob: null, currentVideo: null, pollTimer: null,
+  lastMilestone: -1
 };
 var ORIENT = {
   landscape: {w:832, h:480, label:"LANDSCAPE 16:9"},
@@ -112,7 +112,6 @@ function paintScreenOrientation(){
   var box = $("#screenBox"), o = state.orientation;
   box.classList.toggle("is-portrait", o === "portrait");
   box.classList.toggle("is-square", o === "square");
-  var c = $("#demoCanvas"); c.width = ORIENT[o].w; c.height = ORIENT[o].h;
   $("#stageLabel").textContent = "READY — " + ORIENT[o].label;
 }
 
@@ -174,38 +173,6 @@ function rigSet(progress, stage, etaSec){
   if(mile > state.lastMilestone && progress < 100){ state.lastMilestone = mile; Snd.coin(); }
 }
 
-/* ---------------- demo canvas preview (honest placeholder) ---------------- */
-function startDemoCanvas(prompt){
-  stopDemoCanvas();
-  var cv = $("#demoCanvas"), video = $("#resultVideo");
-  video.hidden = true; $("#screenEmpty").hidden = true; cv.hidden = false;
-  var ctx = cv.getContext("2d"), t0 = Date.now();
-  var words = (prompt || "VIDTIPID DEMO").toUpperCase().split(/\s+/).slice(0,8);
-  function frame(){
-    var W = cv.width, H = cv.height, t = (Date.now()-t0)/1000;
-    var g = ctx.createLinearGradient(0,0,W,H);
-    g.addColorStop(0,"#ff2e88"); g.addColorStop(.5,"#2a0066"); g.addColorStop(1,"#00e5ff");
-    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
-    ctx.fillStyle = "rgba(255,230,0,.16)";
-    for(var i=0;i<8;i++){ ctx.fillRect(((t*60+i*140)%(W+120))-60, (i%3)*H/3+20, 70, 14); }
-    ctx.fillStyle = "#ffe600";
-    var bx = (t*90)%(W+160)-80, by = H*0.62 + Math.sin(t*3)*14;
-    ctx.fillRect(bx, by, 64, 34); ctx.fillStyle = "#39ff14"; ctx.fillRect(bx+14, by-14, 26, 14);
-    ctx.fillStyle = "#00e5ff"; ctx.fillRect(bx+8, by+34, 14, 12); ctx.fillRect(bx+42, by+34, 14, 12);
-    ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(0,H-86,W,86);
-    ctx.fillStyle = "#fff"; ctx.font = "bold " + Math.max(20, W/26) + "px monospace"; ctx.textAlign = "center";
-    ctx.fillText("DEMO PREVIEW — NOT AI OUTPUT", W/2, H-48);
-    ctx.font = Math.max(16, W/36) + "px monospace"; ctx.fillStyle = "#ffe600";
-    ctx.fillText(words.join(" ").slice(0,52), W/2, H-16);
-    state.demoAnim = requestAnimationFrame(frame);
-  }
-  frame();
-}
-function stopDemoCanvas(){
-  if(state.demoAnim) cancelAnimationFrame(state.demoAnim);
-  state.demoAnim = null;
-}
-
 /* ---------------- generate flow ---------------- */
 function setGenerating(on){
   $("#genBtn").disabled = on;
@@ -223,21 +190,27 @@ $("#genForm").addEventListener("submit", function(e){
     steps: QUALITY_STEPS[$("#qualitySel").value] || 24,
     seed: parseInt($("#seedInput").value,10) || 0
   };
-  stopDemoCanvas();
-  $("#resultVideo").hidden = true; $("#demoCanvas").hidden = true;
+  $("#resultVideo").hidden = true;
   $("#screenEmpty").hidden = false; $("#resultMeta").hidden = true;
   $("#stageLabel").textContent = "GENERATING — " + ORIENT[state.orientation].label;
   setGenerating(true); rigShow(true); rigSet(0, "queued", 0);
   addCredits(1); requestNotifyPermission();
 
-  if(state.serverOnline){
-    fetch("/api/generate", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)})
-      .then(function(r){ if(!r.ok) throw new Error("server "+r.status); return r.json(); })
-      .then(function(j){ state.currentJob = j.job_id; pollJob(j.job_id); })
-      .catch(function(){ toast("Server hiccup — switching to offline demo.", true); localSimulate(payload); });
-  } else {
-    localSimulate(payload);
+  if(!state.serverOnline){
+    setGenerating(false); rigShow(false);
+    $("#stageLabel").textContent = "SERVER OFFLINE";
+    toast("SERVER OFFLINE — FINAL build has no demo mode. Start server.py + ComfyUI on this origin, then reload.", true);
+    Snd.error(); return;
   }
+  fetch("/api/generate", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)})
+    .then(function(r){ if(!r.ok) throw new Error("server "+r.status); return r.json(); })
+    .then(function(j){ state.currentJob = j.job_id; pollJob(j.job_id); })
+    .catch(function(err){
+      setGenerating(false); rigShow(false);
+      $("#stageLabel").textContent = "ERROR — GAME OVER";
+      toast("Could not reach VidTipid server: " + (err && err.message ? err.message : err) + ". Is server.py running on this origin?", true);
+      Snd.error();
+    });
 });
 
 function pollJob(id){
@@ -262,35 +235,17 @@ function pollJob(id){
   }, 900);
 }
 
-/* Offline simulation — used only when server.py is not running. Clearly labelled. */
-function localSimulate(payload){
-  if(!state.serverOnline) showDemoBanner(true);
-  var totalMs = (payload.steps/24) * (payload.duration===10?26000:payload.duration===3?9000:16000);
-  var t0 = Date.now(), p = 0;
-  clearInterval(state.localTimer);
-  state.localTimer = setInterval(function(){
-    p = Math.min(100, ((Date.now()-t0)/totalMs)*100);
-    var stage = p<8?"queued":p<20?"loading":p<82?"diffusing":p<94?"decoding":"exporting";
-    rigSet(p, stage, (totalMs-(Date.now()-t0))/1000);
-    if(p >= 100){
-      clearInterval(state.localTimer);
-      finishJob({status:"done", demo:true, prompt:payload.prompt, orientation:payload.orientation,
-                 width:ORIENT[payload.orientation].w, height:ORIENT[payload.orientation].h, seed:payload.seed});
-    }
-  }, 140);
-}
-
 function finishJob(st){
   setGenerating(false); rigSet(100, "done", 0);
   Snd.powerup(); addCredits(2);
   $("#stageLabel").textContent = "COMPLETE! ★ HIGH SCORE ★";
   $("#rigStatus").textContent = "VIDEO READY — DOWNLOAD YOUR KEEPER!";
-  $("#stageMode").textContent = st.demo ? "DEMO STAGE" : "LIVE SERVER";
+  $("#stageMode").textContent = "LIVE SERVER";
   setTimeout(function(){ rigShow(false); }, 1600);
   state.currentVideo = st;
   var meta = $("#resultMeta"); meta.hidden = false;
   $("#resultInfo").textContent =
-    (st.demo ? "[DEMO] " : "") + (st.prompt||"") + "  ·  " + (st.width||"?") + "×" + (st.height||"?") +
+    (st.prompt||"") + "  ·  " + (st.width||"?") + "×" + (st.height||"?") +
     "  ·  SEED " + (st.seed!=null?st.seed:"?") + (st.size_bytes ? "  ·  " + fmtMB(st.size_bytes) : "");
   if(st.expires_at){
     $("#resultExpiry").textContent = expiryText(st.expires_at);
@@ -298,18 +253,19 @@ function finishJob(st){
   } else { $("#resultExpiry").hidden = true; }
 
   var dl = $("#downloadBtn");
-  if(st.video_url && !st.demo){
+  if(st.video_url){
     var v = $("#resultVideo"); v.src = st.video_url; v.hidden = false;
-    $("#screenEmpty").hidden = true; $("#demoCanvas").hidden = true; stopDemoCanvas();
+    $("#screenEmpty").hidden = true;
     v.play && v.play().catch(function(){});
     dl.href = st.video_url + (st.video_url.indexOf("?") >= 0 ? "&" : "?") + "download=1"; dl.hidden = false;
     $("#copyLinkBtn").hidden = false; $("#deleteBtn").hidden = false;
   } else {
     dl.hidden = true; $("#copyLinkBtn").hidden = true; $("#deleteBtn").hidden = true;
-    startDemoCanvas(st.prompt || "");
-    toast("Demo preview shown. Run server.py + a model for real AI video.");
+    $("#stageLabel").textContent = "ERROR — NO VIDEO RETURNED";
+    toast("The server finished without a video file. Check the SERVER page and ComfyUI console.", true);
+    Snd.error();
   }
-  if(!st.demo){
+  if(st.video_url){
     notifyBrowser("VidTipid video ready!", "Your video finished — open GALLERY to download it (7-day expiry).");
     if(st.filename){
       var ss = seenState();
@@ -484,7 +440,7 @@ $("#copyDlCmd").addEventListener("click", function(){
 function loadServer(){
   fetch("/api/server-status").then(function(r){ return r.json(); }).then(function(s){
     $("#srvEngine").textContent =
-      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "built-in demo engine")) +
+      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "MISCONFIGURED — engine must be comfyui")) +
       "\nDEVICE: " + ((s.device||"gpu").toUpperCase()) + (s.device==="cpu" ? " (RAM/CPU generation)" : "") +
       "\nRAM: " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) + (s.ram_ok ? " OK" : " (!) UNDER 8GB — model may not load") : "unknown") +
       (s.engine==="comfyui" && !s.comfy_reachable && s.comfy_launch ? "\nSTART COMFYUI: " + s.comfy_launch : "");
@@ -513,14 +469,16 @@ $("#refreshServerBtn").addEventListener("click", function(){
 function showDemoBanner(show){ $("#demoBanner").hidden = !show; }
 function checkHealth(){
   fetch("/api/health").then(function(r){ return r.json(); }).then(function(h){
-    state.serverOnline = true; state.engine = h.engine || "demo";
+    state.serverOnline = true; state.engine = h.engine || "comfyui";
     showDemoBanner(false); pickupCheck();
-    $("#stageMode").textContent = h.engine === "comfyui" ? "LIVE SERVER" : "DEMO STAGE";
-    $("#engineNote").textContent = "Engine: " + (h.engine==="comfyui" ? "ComfyUI (your model)" : "demo engine — install a model for real AI video") + " · Developer: RTBRT Studios";
+    $("#stageMode").textContent = h.engine === "comfyui" ? "LIVE SERVER" : "MISCONFIGURED";
+    $("#engineNote").textContent = h.engine==="comfyui"
+      ? "Engine: ComfyUI (your model) · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
+      : "Engine: NOT COMFYUI — set \"engine\": \"comfyui\" in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios";
   }).catch(function(){
     state.serverOnline = false; showDemoBanner(true);
-    $("#stageMode").textContent = "DEMO STAGE";
-    $("#engineNote").textContent = "Engine: OFFLINE DEMO (static preview) · Start server.py for live generation · Developer: RTBRT Studios";
+    $("#stageMode").textContent = "SERVER OFFLINE";
+    $("#engineNote").textContent = "Engine: SERVER OFFLINE — FINAL build has no demo. Open the site from server.py (port 8080) with ComfyUI running · Developer: RTBRT Studios";
   });
 }
 
