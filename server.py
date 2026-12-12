@@ -86,6 +86,12 @@ PRESETS = {
     "ltx": [
         {"relpath": "diffusion_models/ltxv-2b-0.9.8-distilled-fp8.safetensors", "size_bytes": 4461695684},
     ],
+    # Smallest complete set for low-RAM machines — 3,767,208,534 bytes (3.77 GB).
+    "lite": [
+        {"relpath": "diffusion_models/Wan2.1-T2V-1.3B-Q3_K_S.gguf", "size_bytes": 654903520},
+        {"relpath": "text_encoders/umt5-xxl-encoder-Q3_K_S.gguf",   "size_bytes": 2858489696},
+        {"relpath": "vae/wan_2.1_vae.safetensors",                  "size_bytes": 253815318},
+    ],
     # Wan2.2 TI2V-5B Turbo distilled — complete set 6,764,065,472 bytes (6.76 GB).
     "turbo5b": [
         {"relpath": "diffusion_models/Wan2_2-TI2V-5B-Turbo-Q3_K_S.gguf", "size_bytes": 2299566816},
@@ -97,8 +103,18 @@ ORIENT_DIMS = {"landscape": (832, 480), "portrait": (480, 832), "square": (640, 
 # Wan2.2 TI2V-5B (incl. Turbo) preferred sizes are 720p-class: 1280x704 / 704x1280.
 TURBO_DIMS = {"landscape": (1280, 704), "portrait": (704, 1280), "square": (960, 960)}
 
+# Lite preset (low-RAM): tiny sizes + capped frames keep activation memory down.
+LITE_DIMS = {"landscape": (448, 256), "portrait": (256, 448), "square": (384, 384)}
+MIN_RAM_BY_PRESET = {"lite": 4 * 1024 ** 3, "balanced": 6 * 1024 ** 3, "q8": 6 * 1024 ** 3,
+                     "turbo5b": 8 * 1024 ** 3, "ltx": 8 * 1024 ** 3}
+
+def min_ram_bytes(preset=None):
+    return MIN_RAM_BY_PRESET.get(preset or CFG.get("model_preset", "turbo5b"), MIN_RAM_OK)
+
 def dims_for(orientation, preset=None):
     preset = preset or CFG.get("model_preset", "balanced")
+    if preset == "lite":
+        return LITE_DIMS.get(orientation, LITE_DIMS["landscape"])
     if str(CFG.get("device", "gpu")).lower() == "cpu":
         # RAM/CPU generation: 720p-class sizes are far too slow/heavy on CPU.
         # 480p-class sizes keep CPU renders feasible while steps stay at Turbo's 4.
@@ -180,9 +196,12 @@ def cleanup_loop():
         cleanup_sweep("hourly")
 
 # ---------------------------------------------------------------- engines
-def frames_for(duration):
+def frames_for(duration, preset=None):
     n = int(duration * FPS) + 1
-    return ((n - 1) // 4) * 4 + 1  # 4n+1 frames
+    n = ((n - 1) // 4) * 4 + 1  # 4n+1 frames
+    if (preset or CFG.get("model_preset")) == "lite":
+        n = min(n, 33)  # low-RAM cap: ~2s of frames keeps activation memory minimal
+    return n
 
 class ComfyError(Exception):
     """ComfyUI-side problem with a user-readable explanation (never a silent fallback)."""
@@ -241,6 +260,56 @@ def comfy_reachable(timeout=2.5):
     except Exception:
         return False
 
+_DIAG_CACHE = {"at": 0.0, "data": None}
+
+def diagnose(force=False):
+    """One-shot health checklist: engine, RAM, ComfyUI reachability, GGUF nodes,
+    and whether ComfyUI can actually SEE each model file. Shown on the SERVER page."""
+    now = time.time()
+    if not force and _DIAG_CACHE["data"] is not None and now - _DIAG_CACHE["at"] < 20:
+        return _DIAG_CACHE["data"]
+    checks = []
+    def add(name, ok, detail):
+        checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
+    add("VidTipid engine", CFG.get("engine") == "comfyui",
+        f"engine={CFG.get('engine')} (must be comfyui), version={APP_VERSION}, device={CFG.get('device')}")
+    ram = total_ram_bytes()
+    _min = min_ram_bytes()
+    add("RAM", ram >= _min, f"{ram/1024**3:.1f} GiB detected ({_min/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')})")
+    names = [Path(f["relpath"]).name for f in PRESETS.get(CFG.get("model_preset", "turbo5b"), PRESETS["turbo5b"])]
+    unet = next((v for v in names if v.endswith(".gguf") and "umt5" not in v), names[0] if names else "")
+    clip = next((v for v in names if "umt5" in v), "")
+    vae = next((v for v in names if v.endswith(".safetensors")), "")
+    reachable, oi = False, {}
+    try:
+        oi = comfy_request("/object_info", timeout=8)
+        reachable = True
+    except Exception as e:
+        add("ComfyUI reachable", False,
+            f"{CFG.get('comfy_url')}: {e}. Start it with: {CFG.get('comfy_launch', 'python main.py --cpu --lowvram')}")
+    if reachable:
+        add("ComfyUI reachable", True, str(CFG.get("comfy_url")))
+        add("ComfyUI-GGUF node (UnetLoaderGGUF)", "UnetLoaderGGUF" in oi,
+            "present" if "UnetLoaderGGUF" in oi else "MISSING - clone city96/ComfyUI-GGUF into ComfyUI/custom_nodes, restart ComfyUI")
+        add("CLIPLoaderGGUF node", "CLIPLoaderGGUF" in oi,
+            "present" if "CLIPLoaderGGUF" in oi else "MISSING - ComfyUI-GGUF not loaded in ComfyUI")
+        add("Transformer visible to ComfyUI", unet in _enum_options(oi, "UnetLoaderGGUF", "unet_name"),
+            f"{unet} must be in ComfyUI/models/diffusion_models/")
+        add("Text encoder visible to ComfyUI", clip in _enum_options(oi, "CLIPLoaderGGUF", "clip_name"),
+            f"{clip} must be in ComfyUI/models/text_encoders/")
+        add("VAE visible to ComfyUI", vae in _enum_options(oi, "VAELoader", "vae_name"),
+            f"{vae} must be in ComfyUI/models/vae/")
+        add("EmptyHunyuanLatentVideo node", "EmptyHunyuanLatentVideo" in oi,
+            "present" if "EmptyHunyuanLatentVideo" in oi else "MISSING - update ComfyUI (git pull) and restart it")
+        has_save = ("SaveVideo" in oi and "CreateVideo" in oi) or "VHS_VideoCombine" in oi
+        add("Video save node", has_save,
+            "present" if has_save else "MISSING - update ComfyUI or install ComfyUI-VideoHelperSuite")
+    data = {"ok": all(c["ok"] for c in checks), "reachable": reachable, "checks": checks,
+            "version": APP_VERSION, "engine": CFG.get("engine"), "device": CFG.get("device"),
+            "comfy_url": CFG.get("comfy_url")}
+    _DIAG_CACHE.update({"at": now, "data": data})
+    return data
+
 def resolve_workflow(job, oi):
     """Build the ComfyUI workflow verified against THIS ComfyUI's /object_info.
 
@@ -296,7 +365,7 @@ def resolve_workflow(job, oi):
         "3":  {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
         "5":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("prompt", "")}},
         "6":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("negative_prompt", "")}},
-        "7":  {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames_for(job.get("duration") or 5), "batch_size": 1}},
+        "7":  {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames_for(job.get("duration") or 5, preset), "batch_size": 1}},
         "9":  {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
     }
     if "ModelSamplingSD3" in oi:
@@ -479,6 +548,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "engine": CFG.get("engine", "comfyui"),
                                    "version": APP_VERSION, "device": CFG.get("device", "gpu"),
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
+        if path == "/api/diagnose":
+            force = parse_qs(u.query).get("force", [""])[0] in ("1", "true")
+            return self.send_json(diagnose(force=force))
         if path == "/api/gallery":
             items = outputs_stats()
             return self.send_json({"videos": items, "count": len(items),
@@ -499,7 +571,8 @@ class Handler(BaseHTTPRequestHandler):
                 "version": APP_VERSION,
                 "device": CFG.get("device", "gpu"),
                 "ram_total_bytes": total_ram_bytes(),
-                "ram_ok": total_ram_bytes() >= MIN_RAM_OK,
+                "ram_ok": total_ram_bytes() >= min_ram_bytes(),
+                "ram_min_bytes": min_ram_bytes(),
                 "comfy_launch": CFG.get("comfy_launch", ""),
                 "comfy_url": CFG.get("comfy_url"), "comfy_reachable": comfy_reachable() if CFG.get("engine") == "comfyui" else False,
                 "model_preset": CFG.get("model_preset", "balanced"),
@@ -510,6 +583,7 @@ class Handler(BaseHTTPRequestHandler):
                 "retention_days": CFG.get("retention_days", 7),
                 "disk_total": du.total if du else 0, "disk_free": du.free if du else 0,
                 "last_cleanup_at": LAST_CLEANUP["at"], "cleanup_log": list(LOG_LINES)[-20:],
+                "diagnostics": diagnose(),
             })
         m = re.match(r"^/api/status/([A-Za-z0-9\-]+)$", path)
         if m:
@@ -602,10 +676,11 @@ def main():
           f"retention={CFG.get('retention_days')}d  port={CFG['port']}", flush=True)
     _ram = total_ram_bytes()
     print(f"  RAM detected: {_ram/1024**3:.1f} GiB", flush=True)
-    if 0 < _ram < MIN_RAM_OK:
-        print("  WARNING: under 8 GiB RAM — the 6.76 GB Turbo model set cannot load reliably.", flush=True)
-        print("  WARNING: CPU/RAM generation needs 8 GiB minimum (16 GiB recommended).", flush=True)
-        print("  WARNING: with ~1 GiB RAM generation will NOT work; upgrade RAM (8 GiB min) first.", flush=True)
+    _minram = min_ram_bytes()
+    if 0 < _ram < _minram:
+        print(f"  WARNING: RAM {_ram/1024**3:.1f} GiB is under the {_minram/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')}.", flush=True)
+        print("  WARNING: generation will likely run out of memory. No T2V model fits in ~1 GiB RAM.", flush=True)
+        print("  WARNING: use the 'lite' preset on 4 GiB+ machines, 'turbo5b' needs 8 GiB RAM or GPU.", flush=True)
     if str(CFG.get("device", "")).lower() == "cpu":
         print(f"  CPU/RAM mode: start ComfyUI with: {CFG.get('comfy_launch')}", flush=True)
     print(f"  open http://{CFG['host']}:{CFG['port']}  (use 127.0.0.1:{CFG['port']} on this machine)", flush=True)

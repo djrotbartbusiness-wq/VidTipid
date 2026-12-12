@@ -40,6 +40,16 @@ PRESETS = {
         ("Lightricks/LTX-Video", "ltxv-2b-0.9.8-distilled-fp8.safetensors",
          "diffusion_models/ltxv-2b-0.9.8-distilled-fp8.safetensors", 4461695684),
     ],
+    # Smallest complete Wan2.1 set for low-RAM/CPU machines: transformer file 0.65 GB,
+    # complete set 3.77 GB. Still needs ~4 GB+ RAM (no T2V model runs in 1 GB RAM).
+    "lite": [
+        ("samuelchristlie/Wan2.1-T2V-1.3B-GGUF", "Wan2.1-T2V-1.3B-Q3_K_S.gguf",
+         "diffusion_models/Wan2.1-T2V-1.3B-Q3_K_S.gguf", 654903520),
+        ("city96/umt5-xxl-encoder-gguf", "umt5-xxl-encoder-Q3_K_S.gguf",
+         "text_encoders/umt5-xxl-encoder-Q3_K_S.gguf", 2858489696),
+        ("Comfy-Org/Wan_2.1_ComfyUI_repackaged", "split_files/vae/wan_2.1_vae.safetensors",
+         "vae/wan_2.1_vae.safetensors", 253815318),
+    ],
     # Wan2.2 TI2V-5B Turbo (distilled, 4-step/CFG1) — complete set 6.76 GB, under 7 GB.
     "turbo5b": [
         ("hum-ma/Wan2.2-TI2V-5B-Turbo-GGUF", "Wan2_2-TI2V-5B-Turbo-Q3_K_S.gguf",
@@ -55,6 +65,7 @@ LICENSES = {
     "q8": "Apache-2.0 (Wan2.1 base) — free commercial self-hosting, no revenue cap",
     "ltx": "Lightricks Open Weights — free only under $10M annual revenue; checkpoint only, needs a separate text encoder (complete set ~11 GB, over your 5 GB rule)",
     "turbo5b": "Apache-2.0 (Wan2.2 TI2V-5B Turbo GGUF) — free commercial self-hosting; 720p-class, 4-step CFG1 distilled, text+image-to-video",
+    "lite": "Apache-2.0 (Wan2.1 base) — smallest complete set (3.77 GB); transformer file 0.65 GB; for low-RAM CPU machines (needs ~4 GB+ RAM)",
 }
 
 def human(n):
@@ -115,7 +126,7 @@ def download_file(url, dest: Path, expected: int):
 
 def main():
     ap = argparse.ArgumentParser(description="VidTipid model downloader (RTBRT Studios)")
-    ap.add_argument("--preset", choices=["balanced", "q8", "ltx", "turbo5b"], default="turbo5b")
+    ap.add_argument("--preset", choices=["balanced", "q8", "ltx", "turbo5b", "lite"], default="turbo5b")
     ap.add_argument("--dest", default=str(Path(__file__).resolve().parent / "models"))
     ap.add_argument("--list", action="store_true", help="list presets/sizes and exit")
     args = ap.parse_args()

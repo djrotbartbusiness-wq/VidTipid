@@ -60,9 +60,13 @@ Hard limits — please read before expecting renders:
   `(Get-CimInstance Win32_PhysicalMemory).Capacity` on Windows).
 - CPU renders are slow: expect **tens of minutes per short clip** on a typical
   server CPU (depends on cores; the progress bar shows estimated progress).
-- For the fastest possible RAM-only renders, the Wan2.1 1.3B balanced preset
-  (4.84 GB) is lighter — switch with `python download_model.py --preset balanced`
-  and `"model_preset": "balanced"`.
+- For the fastest possible RAM-only renders, the **lite** preset is the smallest
+  complete set (3.77 GB on disk, transformer file only 0.65 GB, tiny 448×256
+  frames capped at 33): `python download_model.py --preset lite` +
+  `"model_preset": "lite"` (the shipped default for CPU machines). It still
+  needs **~4 GB RAM minimum** — no text-to-video model exists that runs in
+  1 GB total RAM; weights alone exceed that. Balanced (4.84 GB) needs ~6 GB,
+  Turbo 5B needs ~8 GB RAM or an 8 GB GPU.
 - `server.py` prints a startup warning when detected RAM is under 8 GiB, and the
   SERVER page shows detected RAM + the exact ComfyUI launch command.
 
@@ -73,7 +77,8 @@ Hard limits — please read before expecting renders:
 | Preset | Complete runnable set | License | Verdict |
 |---|---|---|---|
 | **Wan2.2 TI2V-5B Turbo GGUF Q3_K_S** | **6.76 GB** (2.30 transformer + 3.06 text encoder + 1.41 VAE) | Apache-2.0 | ✅ **Recommended — 720p-class, text+image-to-video, distilled 4-step Turbo, free commercial** |
-| Wan2.1 T2V 1.3B GGUF Q5 balanced | 4.84 GB (1.09 transformer + 3.50 text encoder + 0.25 VAE) | Apache-2.0 | ✅ Lighter alt — smallest download, 480p-class |
+| Wan2.1 T2V 1.3B GGUF Q5 balanced | 4.84 GB (1.09 transformer + 3.50 text encoder + 0.25 VAE) | Apache-2.0 | ✅ Lighter alt — 480p-class |
+| Wan2.1 T2V 1.3B LITE Q3_K_S | **3.77 GB** (0.65 transformer + 2.86 text encoder + 0.25 VAE) | Apache-2.0 | ✅ **Lowest-memory real model** — needs ~4 GB RAM min |
 | Wan2.1 T2V 1.3B GGUF Q8 set | 4.85 GB (1.54 + 3.06 + 0.25) | Apache-2.0 | ✅ Good alt — sharper transformer |
 | LTX-Video 2B distilled FP8 | 4.46 GB checkpoint only; ~11 GB complete | Lightricks (free < $10M revenue) | ⚠️ Fastest drafts, but breaks the under-5GB-complete rule |
 | Seedance 1.0/1.5 Pro | **Not downloadable** | Closed paid API | ❌ Cannot self-host. Quality ceiling reference only |

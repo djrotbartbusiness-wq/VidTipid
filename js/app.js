@@ -4,6 +4,7 @@
 var $ = function(s, r){ return (r||document).querySelector(s); };
 var $$ = function(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); };
 var Snd = window.VT.Sound;
+var VT_BUILD = "1.0.0"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
 
 var state = {
   page: "home", orientation: "landscape", credits: 0, serverOnline: false,
@@ -388,6 +389,9 @@ var MODEL_CARDS = [
   {name:"WAN2.1 T2V 1.3B — GGUF Q5 BALANCED SET", badge:"LIGHTER PICK",
    specs:["Complete set: 4.84 GB (4.51 GiB) — under 5 GB ✓","Transformer Q5_K_M 1.09 GB + text encoder Q4_K_S 3.50 GB + VAE 0.25 GB","480p class · 5s/81 frames · lightest VRAM load of the picks","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
    verdict:"GOOD — smallest download and lightest server. Pick if your GPU/disk is small."},
+  {name:"WAN2.1 T2V 1.3B LITE — Q3_K_S SET", badge:"LOW-RAM PICK",
+   specs:["Complete set: 3.77 GB — transformer file itself only 0.65 GB ✓","Transformer Q3_K_S 0.65 GB + text encoder Q3_K_S 2.86 GB + VAE 0.25 GB","Tiny 448×256 / 256×448, max 33 frames · lowest memory of all picks","License: Apache-2.0 — free, commercial, self-host. Needs ~4 GB RAM minimum"],
+   verdict:"GOOD for weak machines — the minimum-memory real model. No video model runs in 1 GB RAM."},
   {name:"LTX-VIDEO 2B DISTILLED FP8", badge:"FASTEST", bad:true,
    specs:["Checkpoint file alone: 4.46 GB","Complete runnable set: ~11 GB (needs separate T5 encoder)","Distilled few-step: fastest drafts of the three","License: Lightricks — free only under $10M annual revenue"],
    verdict:"MIXED — great speed, but breaks your under-5GB-complete rule and has a revenue-gated license. Not the default."},
@@ -444,6 +448,10 @@ function loadServer(){
       "\nDEVICE: " + ((s.device||"gpu").toUpperCase()) + (s.device==="cpu" ? " (RAM/CPU generation)" : "") +
       "\nRAM: " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) + (s.ram_ok ? " OK" : " (!) UNDER 8GB — model may not load") : "unknown") +
       (s.engine==="comfyui" && !s.comfy_reachable && s.comfy_launch ? "\nSTART COMFYUI: " + s.comfy_launch : "");
+    if(s.diagnostics && s.diagnostics.checks){
+      $("#srvEngine").textContent += "\n--- DIAGNOSTICS (fix every FAIL) ---\n" +
+        s.diagnostics.checks.map(function(c){ return (c.ok ? "PASS" : "FAIL") + " - " + c.name + ": " + c.detail; }).join("\n");
+    }
     $("#srvModel").textContent =
       "Preset: " + (s.model_preset||"?") + "\nPresent: " + fmtGB(s.model_present_bytes||0) + " / " + fmtGB(s.model_expected_bytes||0);
     $("#srvVideos").textContent =
@@ -470,7 +478,15 @@ function showDemoBanner(show){ $("#demoBanner").hidden = !show; }
 function checkHealth(){
   fetch("/api/health").then(function(r){ return r.json(); }).then(function(h){
     state.serverOnline = true; state.engine = h.engine || "comfyui";
-    showDemoBanner(false); pickupCheck();
+    showDemoBanner(false);
+    // Stale-frontend guard: a cached old app.js (e.g. with the removed demo
+    // mode) reloads once with the server's version instead of running wrong code.
+    if(h.version && h.version !== VT_BUILD && !sessionStorage.getItem("vidtipid_reloaded_" + h.version)){
+      sessionStorage.setItem("vidtipid_reloaded_" + h.version, "1");
+      location.replace(location.pathname + "?v=" + h.version + location.hash);
+      return;
+    }
+    pickupCheck();
     $("#stageMode").textContent = h.engine === "comfyui" ? "LIVE SERVER" : "MISCONFIGURED";
     $("#engineNote").textContent = h.engine==="comfyui"
       ? "Engine: ComfyUI (your model) · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"

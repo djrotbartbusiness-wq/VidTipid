@@ -6,7 +6,7 @@
   "host": "0.0.0.0",
   "port": 8080,
   "retention_days": 7,
-  "model_preset": "turbo5b",
+  "model_preset": "lite",
   "comfy_clip_type": "wan",
   "models_dir": "models",
   "outputs_dir": "outputs"
