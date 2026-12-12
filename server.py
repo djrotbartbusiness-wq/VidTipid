@@ -21,6 +21,8 @@ CONFIG_PATH = BASE / "config.json"
 def load_config():
     cfg = {
         "engine": "demo",                      # "demo" | "comfyui"
+        "device": "cpu",                       # "cpu" = RAM/CPU generation (no GPU) | "gpu"
+        "comfy_launch": "python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188",
         "comfy_url": "http://127.0.0.1:8188",  # ComfyUI running on this server
         "host": "0.0.0.0", "port": 8080,
         "retention_days": 7,                   # auto-delete videos older than this
@@ -44,6 +46,29 @@ OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 RETENTION_SEC = int(float(CFG.get("retention_days", 7)) * 86400)
+MIN_RAM_OK = 8 * 1024 ** 3  # below this the 6.76 GB Turbo set cannot load reliably
+
+def total_ram_bytes():
+    """Best-effort total physical RAM (Linux sysconf / Windows GlobalMemoryStatusEx)."""
+    try:
+        if os.sysconf_names.get("SC_PAGE_SIZE") and os.sysconf_names.get("SC_PHYS_PAGES"):
+            return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+    except Exception:
+        pass
+    try:
+        import ctypes
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        st = MEMORYSTATUSEX(); st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return int(st.ullTotalPhys)
+    except Exception:
+        pass
+    return 0
 
 # Verified from Hugging Face file listings (bytes). Keep in sync with download_model.py.
 PRESETS = {
@@ -73,6 +98,10 @@ TURBO_DIMS = {"landscape": (1280, 704), "portrait": (704, 1280), "square": (960,
 
 def dims_for(orientation, preset=None):
     preset = preset or CFG.get("model_preset", "balanced")
+    if str(CFG.get("device", "gpu")).lower() == "cpu":
+        # RAM/CPU generation: 720p-class sizes are far too slow/heavy on CPU.
+        # 480p-class sizes keep CPU renders feasible while steps stay at Turbo's 4.
+        return ORIENT_DIMS.get(orientation, ORIENT_DIMS["landscape"])
     table = TURBO_DIMS if preset == "turbo5b" else ORIENT_DIMS
     return table.get(orientation, table["landscape"])
 FPS = 16
@@ -258,7 +287,8 @@ def run_comfy_job(job):
         resp = comfy_request("/prompt", {"prompt": build_wan_workflow(job), "client_id": "vidtipid-" + job["id"][:8]})
         pid = resp["prompt_id"]
     except Exception as e:
-        job.update({"status": "error", "error": f"ComfyUI unreachable at {CFG['comfy_url']}: {e}", "stage": "loading"})
+        hint = f" Start ComfyUI with: {CFG.get('comfy_launch', 'python main.py --cpu --lowvram')}" if str(CFG.get("device", "")).lower() == "cpu" else ""
+        job.update({"status": "error", "error": f"ComfyUI unreachable at {CFG['comfy_url']}: {e}.{hint}", "stage": "loading"})
         return
     while True:
         time.sleep(1.0)
@@ -390,6 +420,10 @@ class Handler(BaseHTTPRequestHandler):
             except OSError: du = None
             return self.send_json({
                 "engine": CFG.get("engine", "demo"),
+                "device": CFG.get("device", "gpu"),
+                "ram_total_bytes": total_ram_bytes(),
+                "ram_ok": total_ram_bytes() >= MIN_RAM_OK,
+                "comfy_launch": CFG.get("comfy_launch", ""),
                 "comfy_url": CFG.get("comfy_url"), "comfy_reachable": comfy_reachable() if CFG.get("engine") == "comfyui" else False,
                 "model_preset": CFG.get("model_preset", "balanced"),
                 "model_expected_bytes": sum(f["size_bytes"] for f in files),
@@ -467,8 +501,16 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     print("=" * 62, flush=True)
     print("  VIDTIPID cabinet starting — RTBRT Studios", flush=True)
-    print(f"  engine={CFG.get('engine')}  preset={CFG.get('model_preset')}  "
+    print(f"  engine={CFG.get('engine')}  device={CFG.get('device')}  preset={CFG.get('model_preset')}  "
           f"retention={CFG.get('retention_days')}d  port={CFG['port']}", flush=True)
+    _ram = total_ram_bytes()
+    print(f"  RAM detected: {_ram/1024**3:.1f} GiB", flush=True)
+    if 0 < _ram < MIN_RAM_OK:
+        print("  WARNING: under 8 GiB RAM — the 6.76 GB Turbo model set cannot load reliably.", flush=True)
+        print("  WARNING: CPU/RAM generation needs 8 GiB minimum (16 GiB recommended).", flush=True)
+        print("  WARNING: with ~1 GiB RAM generation will NOT work; upgrade RAM or use demo mode.", flush=True)
+    if str(CFG.get("device", "")).lower() == "cpu":
+        print(f"  CPU/RAM mode: start ComfyUI with: {CFG.get('comfy_launch')}", flush=True)
     print(f"  open http://{CFG['host']}:{CFG['port']}  (use 127.0.0.1:{CFG['port']} on this machine)", flush=True)
     print("=" * 62, flush=True)
     threading.Thread(target=worker_loop, daemon=True).start()

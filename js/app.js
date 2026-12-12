@@ -11,9 +11,9 @@ var state = {
   localTimer: null, demoAnim: null, lastMilestone: -1
 };
 var ORIENT = {
-  landscape: {w:1280, h:704,  label:"LANDSCAPE 16:9"},
-  portrait:  {w:704,  h:1280, label:"PORTRAIT 9:16"},
-  square:    {w:960,  h:960,  label:"SQUARE 1:1"}
+  landscape: {w:832, h:480, label:"LANDSCAPE 16:9"},
+  portrait:  {w:480, h:832, label:"PORTRAIT 9:16"},
+  square:    {w:640, h:640, label:"SQUARE 1:1"}
 };
 var QUALITY_STEPS = {turbo:12, balanced:24, max:40};
 var STAGE_MSGS = [
@@ -367,7 +367,7 @@ $("#refreshGalleryBtn").addEventListener("click", function(){ loadGallery(); toa
 /* ---------------- models page ---------------- */
 var MODEL_CARDS = [
   {name:"WAN2.2 TI2V-5B TURBO — GGUF Q3_K_S SET", badge:"★ RECOMMENDED", rec:true,
-   specs:["Complete set: 6.76 GB — under 7 GB ✓","Transformer Turbo Q3_K_S 2.30 GB + text encoder Q3_K_M 3.06 GB + Wan2.2 VAE 1.41 GB","720p-class 1280×704 / 704×1280 · text + image-to-video · distilled 4 steps, CFG 1","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
+   specs:["Complete set: 6.76 GB — under 7 GB ✓","Transformer Turbo Q3_K_S 2.30 GB + text encoder Q3_K_M 3.06 GB + Wan2.2 VAE 1.41 GB","Text + image-to-video · distilled 4 steps, CFG 1 · 720p-class on GPU, 480p-class in CPU/RAM mode","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
    verdict:"GOOD — best quality verified under 7GB, and Turbo makes it fast. The default pick for VidTipid."},
   {name:"WAN2.1 T2V 1.3B — GGUF Q5 BALANCED SET", badge:"LIGHTER PICK",
    specs:["Complete set: 4.84 GB (4.51 GiB) — under 5 GB ✓","Transformer Q5_K_M 1.09 GB + text encoder Q4_K_S 3.50 GB + VAE 0.25 GB","480p class · 5s/81 frames · lightest VRAM load of the picks","License: Apache-2.0 — free, commercial, self-host, no revenue cap"],
@@ -424,7 +424,10 @@ $("#copyDlCmd").addEventListener("click", function(){
 function loadServer(){
   fetch("/api/server-status").then(function(r){ return r.json(); }).then(function(s){
     $("#srvEngine").textContent =
-      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "built-in demo engine"));
+      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "built-in demo engine")) +
+      "\nDEVICE: " + ((s.device||"gpu").toUpperCase()) + (s.device==="cpu" ? " (RAM/CPU generation)" : "") +
+      "\nRAM: " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) + (s.ram_ok ? " OK" : " (!) UNDER 8GB — model may not load") : "unknown") +
+      (s.engine==="comfyui" && !s.comfy_reachable && s.comfy_launch ? "\nSTART COMFYUI: " + s.comfy_launch : "");
     $("#srvModel").textContent =
       "Preset: " + (s.model_preset||"?") + "\nPresent: " + fmtGB(s.model_present_bytes||0) + " / " + fmtGB(s.model_expected_bytes||0);
     $("#srvVideos").textContent =

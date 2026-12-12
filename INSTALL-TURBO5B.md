@@ -62,14 +62,17 @@ STEP 4 — Give ComfyUI the model files (copy or symlink):
   ComfyUI/models/vae/wan2.2_vae.safetensors
 
 STEP 5 — Start ComfyUI (must be reachable by VidTipid):
-  python main.py --listen 127.0.0.1 --port 8188
+  GPU server:        python main.py --listen 127.0.0.1 --port 8188
+  NO-GPU / RAM only: python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188
+  RAM minimum for the 6.76 GB model set: 8 GB (16 GB recommended).
+  A machine with ~1 GB RAM cannot load the model — upgrade RAM first.
 
 STEP 6 — Point VidTipid at it:
-  In VidTipid/config.json set:
+  In VidTipid/config.json (already the shipped default for no-GPU machines):
     "engine": "comfyui",
+    "device": "cpu",          (use "gpu" on GPU servers for 720p-class sizes)
     "comfy_url": "http://127.0.0.1:8188",
     "model_preset": "turbo5b"
-  (model_preset is already turbo5b by default.)
 
 STEP 7 — Start VidTipid:
   cd VidTipid && python server.py

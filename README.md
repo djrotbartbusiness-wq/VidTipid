@@ -39,6 +39,31 @@ Suggested server specs for the Turbo 5B preset: NVIDIA GPU with **8 GB+ VRAM**
 recommended (the Turbo GGUF runs with CPU offload on smaller cards, slower),
 **12 GB+ free disk** (6.76 GB model + outputs).
 
+### No-GPU / RAM-only machines (`"device": "cpu"` — the current default config)
+
+This config is set up for machines **without a GPU**: ComfyUI runs on CPU/RAM
+and VidTipid submits 480p-class jobs (832×480 / 480×832) at Turbo's 4 steps.
+
+```bash
+cd ComfyUI && python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188
+cd VidTipid && python server.py     # config.json: engine=comfyui, device=cpu
+```
+
+Hard limits — please read before expecting renders:
+- The Turbo set is **6.76 GB of weights**. With the text encoder, VAE decode and
+  frame buffers, CPU generation needs real RAM headroom: **8 GB RAM is the bare
+  minimum, 16 GB recommended.** On a machine with only ~1 GB RAM the model
+  **cannot load at all** — no config can fix that; upgrade the RAM/VPS plan first
+  (check with `free -h` on Linux, or PowerShell:
+  `(Get-CimInstance Win32_PhysicalMemory).Capacity` on Windows).
+- CPU renders are slow: expect **tens of minutes per short clip** on a typical
+  server CPU (depends on cores; the progress bar shows estimated progress).
+- For the fastest possible RAM-only renders, the Wan2.1 1.3B balanced preset
+  (4.84 GB) is lighter — switch with `python download_model.py --preset balanced`
+  and `"model_preset": "balanced"`.
+- `server.py` prints a startup warning when detected RAM is under 8 GiB, and the
+  SERVER page shows detected RAM + the exact ComfyUI launch command.
+
 ---
 
 ## The model — honest numbers (measured from Hugging Face files)
@@ -58,8 +83,10 @@ standard community quantizations of the same Apache-2.0 weights — that is how 
 complete, runnable set legitimately fits under 5 GB.
 
 Generation defaults: Turbo preset uses its distilled recipe — 4 steps, CFG 1,
-Euler/simple, shift 5, 1280×704 landscape / 704×1280 portrait, 16 fps,
-49/81/161 frames for 3/5/10 seconds. Wan2.1 presets use the model-card recipe
+Euler/simple, shift 5, 16 fps, 49/81/161 frames for 3/5/10 seconds. Sizes:
+1280×704 / 704×1280 on GPU (`"device": "gpu"`); in CPU/RAM mode
+(`"device": "cpu"`, the shipped default) sizes drop to 832×480 / 480×832 for
+feasible CPU render times. Wan2.1 presets use the model-card recipe
 (requested steps, CFG 6, UniPC/simple, shift 8, 832×480 / 480×832).
 Tip: a 0.8× latent multiplier can reduce Turbo oversaturation (ComfyUI node).
 

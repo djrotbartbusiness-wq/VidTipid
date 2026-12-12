@@ -114,9 +114,9 @@
 
         <label class="flabel">ORIENTATION</label>
         <div class="seg-toggle" id="orientationToggle" role="radiogroup" aria-label="Orientation">
-          <button type="button" data-orient="landscape" class="segbtn is-on" role="radio" aria-checked="true">▭ LANDSCAPE 16:9 · 1280×704</button>
-          <button type="button" data-orient="portrait" class="segbtn" role="radio" aria-checked="false">▯ PORTRAIT 9:16 · 704×1280</button>
-          <button type="button" data-orient="square" class="segbtn" role="radio" aria-checked="false">▢ SQUARE 1:1 · 960×960</button>
+          <button type="button" data-orient="landscape" class="segbtn is-on" role="radio" aria-checked="true">▭ LANDSCAPE 16:9 · 832×480</button>
+          <button type="button" data-orient="portrait" class="segbtn" role="radio" aria-checked="false">▯ PORTRAIT 9:16 · 480×832</button>
+          <button type="button" data-orient="square" class="segbtn" role="radio" aria-checked="false">▢ SQUARE 1:1 · 640×640</button>
         </div>
 
         <div class="form-row">
@@ -157,7 +157,7 @@
           <div class="stage-head"><span class="stage-dot"></span><span id="stageLabel">READY — INSERT PROMPT</span><span class="stage-mode" id="stageMode">DEMO STAGE</span></div>
           <div class="screen" id="screenBox">
             <video id="resultVideo" controls loop playsinline hidden></video>
-            <canvas id="demoCanvas" width="1280" height="704" hidden></canvas>
+            <canvas id="demoCanvas" width="832" height="480" hidden></canvas>
             <div class="screen-empty" id="screenEmpty">
               <svg class="screen-logo" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#ff2e88" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600"/></svg>
               <p>NO SIGNAL<br><span class="hint">your video will appear here</span></p>
