@@ -248,9 +248,14 @@ def diagnose(force=False):
                 spec = json.loads(r.read().decode("utf-8", "replace"))
             reachable = True
             add("Colab API reachable", True, base)
-            has_gen = "/generate" in (spec.get("paths") or {})
+            paths = spec.get("paths") or {}
+            has_gen = "/generate" in paths
             add("Colab /generate endpoint", has_gen,
                 "POST /generate found in OpenAPI spec" if has_gen else "MISSING - wrong URL or wrong service behind this tunnel")
+            has_status = any(str(p).startswith("/status") for p in paths)
+            has_download = any(str(p).startswith("/download") for p in paths)
+            add("Colab async endpoints (/status + /download)", True,
+                "task API present" if (has_status and has_download) else "absent - sync /generate file return still works")
         except Exception as e:
             add("Colab API reachable", False,
                 f"{base}: {e} - is the Colab notebook + localtunnel still running? If the URL changed, update colab_url in config.json and restart VidTipid.")
@@ -263,11 +268,15 @@ COLAB_DIMS = {"landscape": (832, 480), "portrait": (480, 832), "square": (640, 6
 
 def _find_url(obj):
     if isinstance(obj, str):
-        return obj if obj.startswith(("http://", "https://")) else None
+        if obj.startswith(("http://", "https://")):
+            return obj
+        if obj.lower().endswith((".mp4", ".mov", ".webm")) and len(obj) < 500:
+            return obj  # relative path/filename on the Colab API host
+        return None
     if isinstance(obj, dict):
-        for k in ("video_url", "url", "output_url", "result_url", "file_url", "download_url", "output", "result", "file", "path"):
+        for k in ("video_url", "url", "output_url", "result_url", "file_url", "download_url", "output", "result", "video", "file", "path"):
             v = obj.get(k)
-            if isinstance(v, str) and v.startswith(("http://", "https://")):
+            if isinstance(v, str) and (v.startswith(("http://", "https://")) or v.lower().endswith((".mp4", ".mov", ".webm"))):
                 return v
         for v in obj.values():
             r = _find_url(v)
@@ -280,7 +289,7 @@ def _find_url(obj):
 
 def _find_b64(obj):
     if isinstance(obj, dict):
-        for k in ("video_b64", "video_base64", "base64", "b64", "data"):
+        for k in ("video_b64", "video_base64", "base64", "b64", "data", "video"):
             v = obj.get(k)
             if isinstance(v, str) and len(v) > 200:
                 return v.split(",", 1)[-1] if v.startswith("data:") else v
@@ -292,6 +301,101 @@ def _find_b64(obj):
             r = _find_b64(v)
             if r: return r
     return None
+
+def _poll_colab_result(base, timeout, job, t0):
+    """Async Colab APIs reply 'Inference triggered' and expose the finished
+    video later via GET / or /status. Poll until a URL, base64, or MP4 appears.
+    Returns ("url", url) | ("data", bytes) | (None, None)."""
+    import base64 as _b64mod
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(15)
+        job.update({"progress": min(90.0, 45 + (time.time() - t0) * 0.5), "stage": "diffusing",
+                    "message": "Colab accepted the job (async) - polling for the finished video..."})
+        for probe in ("/", "/status", "/result"):
+            try:
+                req = urllib.request.Request(base + probe, headers={"Bypass-Tunnel-Reminder": "true"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    body = r.read()
+                    ctype = r.headers.get("Content-Type", "")
+            except Exception:
+                continue
+            if ctype.startswith("video/") or body[4:8] == b"ftyp":
+                return "data", body
+            try:
+                obj = json.loads(body.decode("utf-8", "replace"))
+            except Exception:
+                continue
+            u = _find_url(obj)
+            if u:
+                return "url", u
+            b = _find_b64(obj)
+            if b:
+                try:
+                    return "data", _b64mod.b64decode(b)
+                except Exception:
+                    continue
+    return None, None
+
+def _colab_task_download(base, initial, task_id, timeout, job, t0):
+    """Async task flow: poll /status/<task_id> until completed, then GET /download/<task_id>.
+    Returns (bytes, None) on success or (None, error_message)."""
+    status_path = initial.get("check_status_url") or initial.get("status_url") or f"/status/{task_id}"
+    if not str(status_path).startswith(("http://", "https://")):
+        status_path = base + "/" + str(status_path).lstrip("/")
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(10)
+        try:
+            req = urllib.request.Request(status_path, headers={"Bypass-Tunnel-Reminder": "true"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                body = r.read()
+                ctype = r.headers.get("Content-Type", "")
+        except Exception:
+            continue
+        if ctype.startswith("video/") or body[4:8] == b"ftyp":
+            return body, None
+        try:
+            sobj = json.loads(body.decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if not isinstance(sobj, dict):
+            continue
+        st = str(sobj.get("status", "")).lower()
+        pct = None
+        try:
+            if sobj.get("progress") is not None:
+                pv = float(sobj["progress"])
+                pct = pv * 100 if pv <= 1 else pv
+        except Exception:
+            pct = None
+        if pct is None:
+            pct = min(90.0, 45 + (time.time() - t0) * 0.5)
+        job.update({"stage": "diffusing", "progress": min(95.0, pct),
+                    "message": f"Colab rendering... status={st or 'processing'} (task {str(task_id)[:8]})"})
+        if st in ("completed", "complete", "done", "success", "finished"):
+            candidates = []
+            u = _find_url(sobj)
+            if u:
+                candidates.append(u if u.startswith(("http://", "https://")) else base + "/" + u.lstrip("/"))
+            dl = sobj.get("download_url") or initial.get("download_url") or f"/download/{task_id}"
+            candidates.append(dl if str(dl).startswith(("http://", "https://")) else base + "/" + str(dl).lstrip("/"))
+            last_err = None
+            for cu in candidates:
+                try:
+                    req2 = urllib.request.Request(cu, headers={"Bypass-Tunnel-Reminder": "true"})
+                    with urllib.request.urlopen(req2, timeout=600) as r2:
+                        b = r2.read()
+                        ct2 = r2.headers.get("Content-Type", "")
+                    if b and (ct2.startswith("video/") or b[4:8] == b"ftyp"):
+                        return b, None
+                    last_err = f"non-video response from {cu}"
+                except Exception as e:
+                    last_err = e
+            return None, f"Colab task {task_id} completed but video download failed: {last_err}"
+        if st in ("failed", "error", "cancelled", "canceled"):
+            return None, f"Colab task {task_id} failed: {sobj.get('error') or sobj.get('message') or sobj}"
+    return None, f"timed out after {timeout // 60} min polling status for Colab task {task_id}"
 
 def run_colab_job(job):
     """Generate via the remote Colab FastAPI (POST /generate), then store like any local job."""
@@ -305,6 +409,7 @@ def run_colab_job(job):
     frames = frames_for(job.get("duration") or 5, "turbo5b")  # full-length frames; lite cap is for local RAM only
     payload = {"prompt": job.get("prompt", ""), "num_frames": frames, "width": w, "height": h}
     timeout = int(CFG.get("colab_timeout", 1800))
+    t0 = time.time()
     job.update({"status": "running", "stage": "loading", "progress": 8,
                 "message": f"sending prompt to Colab GPU API ({base})…"})
     req = urllib.request.Request(base + "/generate", data=json.dumps(payload).encode(),
@@ -337,10 +442,20 @@ def run_colab_job(job):
             job.update({"status": "error", "stage": "exporting",
                         "error": f"Colab returned an unrecognized response (not JSON/video): {raw[:200]!r}"})
             return
+        task_id = (obj.get("task_id") or obj.get("taskId")) if isinstance(obj, dict) else None
+        if task_id:
+            data, terr = _colab_task_download(base, obj, str(task_id), timeout, job, t0)
+            if terr:
+                job.update({"status": "error", "stage": "diffusing", "error": terr})
+                return
+            (OUTPUTS_DIR / fname).write_bytes(data)
+            job["_width"], job["_height"] = w, h
+            finish_job_file(job, fname)
+            return
         url = _find_url(obj)
         if url:
-            if url.startswith("/"):
-                url = base + url
+            if not url.startswith(("http://", "https://")):
+                url = base + "/" + url.lstrip("/")
             job.update({"stage": "exporting", "progress": 92, "message": "downloading finished video from Colab…"})
             try:
                 req2 = urllib.request.Request(url, headers={"Bypass-Tunnel-Reminder": "true"})
@@ -359,9 +474,29 @@ def run_colab_job(job):
                     job.update({"status": "error", "stage": "exporting", "error": f"bad base64 video from Colab: {e}"})
                     return
             else:
-                job.update({"status": "error", "stage": "exporting",
-                            "error": f"Colab response contained no video URL or base64 data: {str(obj)[:300]}"})
-                return
+                # Async notebook: replied "Inference triggered" with no video yet.
+                # Poll GET / and /status for the finished file (no-op/fails clean
+                # if the notebook exposes no pickup endpoint).
+                kind, found = _poll_colab_result(base, timeout, job, t0)
+                if kind == "data":
+                    data = found
+                elif kind == "url":
+                    dl_url = found if found.startswith(("http://", "https://")) else base + "/" + found.lstrip("/")
+                    job.update({"stage": "exporting", "progress": 92, "message": "downloading finished video from Colab..."})
+                    try:
+                        req2 = urllib.request.Request(dl_url, headers={"Bypass-Tunnel-Reminder": "true"})
+                        with urllib.request.urlopen(req2, timeout=600) as r2:
+                            data = r2.read()
+                    except Exception as e:
+                        job.update({"status": "error", "stage": "exporting",
+                                    "error": f"polled video URL could not be downloaded ({dl_url}): {e}"})
+                        return
+                else:
+                    job.update({"status": "error", "stage": "exporting",
+                                "error": (f"Colab accepted the job but exposed no video after polling GET / and /status for up to {timeout//60} min. "
+                                          f"Last response: {str(obj)[:200]}. Your notebook API has no download/status endpoint - "
+                                          f"see README 'Colab notebook fix' and return the MP4 from /generate (or add /status + /download).")})
+                    return
     if not data:
         job.update({"status": "error", "stage": "exporting", "error": "Colab returned an empty video file."})
         return

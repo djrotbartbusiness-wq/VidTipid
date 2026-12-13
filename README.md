@@ -80,6 +80,48 @@ your Colab notebook can host (sizes measured from Hugging Face).
 | `models/` | Optional locally downloaded weights (not used by the Colab engine) |
 | `outputs/` | Generated MP4s + `.json` sidecars (auto-deleted after 7 days) |
 
+## Colab notebook fix (required for real videos)
+
+If your notebook's `/generate` replies `{"message": "Inference triggered"}`
+and exposes no download/status endpoint, **no client can ever receive the
+video** — the file is generated on Colab but never sent back. Replace that
+endpoint with this synchronous version (keep your model-loading cell above it
+and adapt the two marked lines to your pipeline variable names):
+
+```python
+from fastapi.responses import FileResponse
+
+latest = {"path": None, "done": False, "error": None}
+
+@app.post("/generate")
+def generate_video(req: GenerationRequest):
+    out_path = "/content/output.mp4"          # <-- your existing output filename
+    # >>> your existing generation call, e.g.:
+    # frames = pipe(req.prompt, num_frames=req.num_frames, width=req.width, height=req.height)
+    # export_to_video(frames, out_path, fps=16)
+    latest.update({"path": out_path, "done": True, "error": None})
+    return FileResponse(out_path, media_type="video/mp4")   # THE FIX: return the file
+
+@app.get("/status")
+def status():
+    return {"done": latest["done"],
+            "video_url": "/download" if latest["done"] else None,
+            "error": latest["error"]}
+
+@app.get("/download")
+def download():
+    if latest["path"]:
+        return FileResponse(latest["path"], media_type="video/mp4")
+    return {"error": "no video yet"}
+```
+
+Restart the uvicorn cell after pasting (new localtunnel URL may change —
+update `colab_url`). VidTipid also natively supports a task API: if `/generate`
+returns a `task_id` + `check_status_url`, it polls `/status/<task_id>` (using
+its reported progress) and downloads `/download/<task_id>` when completed.
+If your endpoint stays async ("Inference triggered"), it polls `GET /` +
+`/status` automatically. Either variant works without VidTipid changes.
+
 ## Notes
 
 - **Colab API engine** (`"engine": "colab"`): set `colab_url` to your Localtunnel
