@@ -407,7 +407,8 @@ def run_colab_job(job):
         return
     w, h = COLAB_DIMS.get(job["orientation"], COLAB_DIMS["landscape"])
     frames = frames_for(job.get("duration") or 5, "turbo5b")  # full-length frames; lite cap is for local RAM only
-    payload = {"prompt": job.get("prompt", ""), "num_frames": frames, "width": w, "height": h}
+    payload = {"prompt": job.get("prompt", ""), "num_frames": frames, "width": w, "height": h,
+               "num_inference_steps": int(job.get("steps") or 30)}
     timeout = int(CFG.get("colab_timeout", 1800))
     t0 = time.time()
     job.update({"status": "running", "stage": "loading", "progress": 8,
