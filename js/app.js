@@ -4,7 +4,7 @@
 var $ = function(s, r){ return (r||document).querySelector(s); };
 var $$ = function(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); };
 var Snd = window.VT.Sound;
-var VT_BUILD = "1.0.1"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
+var VT_BUILD = "1.0.2"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
 
 var state = {
   page: "home", orientation: "landscape", credits: 0, serverOnline: false,
@@ -24,6 +24,17 @@ var STAGE_MSGS = [
 ];
 
 /* ---------------- toasts ---------------- */
+/* Persistent error display: real API/server errors stay on screen (no fake results, ever). */
+function showError(msg){
+  var box = $("#errorBox"), txt = $("#errorText");
+  if(!box || !txt) return;
+  txt.textContent = String(msg || "unknown error");
+  box.hidden = false;
+}
+function hideError(){
+  var box = $("#errorBox");
+  if(box) box.hidden = true;
+}
 function toast(msg, isErr){
   var box = $("#toasts"); if(!box) return;
   var el = document.createElement("div");
@@ -195,12 +206,13 @@ $("#genForm").addEventListener("submit", function(e){
   $("#screenEmpty").hidden = false; $("#resultMeta").hidden = true;
   $("#stageLabel").textContent = "GENERATING — " + ORIENT[state.orientation].label;
   setGenerating(true); rigShow(true); rigSet(0, "queued", 0);
-  addCredits(1); requestNotifyPermission();
+  addCredits(1); requestNotifyPermission(); hideError();
 
   if(!state.serverOnline){
     setGenerating(false); rigShow(false);
     $("#stageLabel").textContent = "SERVER OFFLINE";
-    toast("SERVER OFFLINE — FINAL build has no demo mode. Start server.py on this origin (port 8080), then reload.", true);
+    toast("SERVER OFFLINE — Start server.py on this origin (port 8080), then reload.", true);
+    showError("SERVER OFFLINE: the browser could not reach server.py (/api/health failed).\nFix: start `python server.py`, open http://YOUR-SERVER:8080 DIRECTLY (not a static preview/file), keep your Colab notebook + localtunnel running, then GENERATE again.");
     Snd.error(); return;
   }
   fetch("/api/generate", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)})
@@ -210,6 +222,7 @@ $("#genForm").addEventListener("submit", function(e){
       setGenerating(false); rigShow(false);
       $("#stageLabel").textContent = "ERROR — GAME OVER";
       toast("Could not reach VidTipid server: " + (err && err.message ? err.message : err) + ". Is server.py running on this origin?", true);
+      showError("Could not reach the VidTipid server: " + (err && err.message ? err.message : err) + "\nFix: start `python server.py` and open http://YOUR-SERVER:8080 directly, then GENERATE again.");
       Snd.error();
     });
 });
@@ -229,6 +242,7 @@ function pollJob(id){
           clearInterval(state.pollTimer); setGenerating(false); rigShow(false);
           $("#stageLabel").textContent = "ERROR — GAME OVER";
           toast("Generation failed: " + (st.error||"unknown"), true); Snd.error();
+          showError("Generation failed — the real API/server said:\n" + (st.error||"unknown error") + "\n\nFix the cause (SERVER page diagnostics list every FAIL), then press GENERATE again.");
         }
         void started;
       })
@@ -264,9 +278,11 @@ function finishJob(st){
     dl.hidden = true; $("#copyLinkBtn").hidden = true; $("#deleteBtn").hidden = true;
     $("#stageLabel").textContent = "ERROR — NO VIDEO RETURNED";
     toast("The server finished without a video file. Check the SERVER page diagnostics.", true);
+    showError("The server finished without a video file.\nFix: check the SERVER page diagnostics (Colab reachable? /generate present?), restart the Colab notebook/tunnel if needed, then GENERATE again.");
     Snd.error();
   }
   if(st.video_url){
+    hideError();
     notifyBrowser("VidTipid video ready!", "Your video finished — open GALLERY to download it (7-day expiry).");
     if(st.filename){
       var ss = seenState();
@@ -475,12 +491,12 @@ $("#refreshServerBtn").addEventListener("click", function(){
 });
 
 /* ---------------- health / mode ---------------- */
-function showDemoBanner(show){ $("#demoBanner").hidden = !show; }
+function showOfflineBanner(show){ var b = $("#offlineBanner"); if(b) b.hidden = !show; }
 function checkHealth(){
   fetch("/api/health").then(function(r){ return r.json(); }).then(function(h){
     state.serverOnline = true; state.engine = h.engine || "colab";
-    showDemoBanner(false);
-    // Stale-frontend guard: a cached old app.js (e.g. with the removed demo
+    showOfflineBanner(false);
+    // Stale-frontend guard: a cached old app.js (e.g. with fake-result code
     // mode) reloads once with the server's version instead of running wrong code.
     if(h.version && h.version !== VT_BUILD && !sessionStorage.getItem("vidtipid_reloaded_" + h.version)){
       sessionStorage.setItem("vidtipid_reloaded_" + h.version, "1");
@@ -490,12 +506,13 @@ function checkHealth(){
     pickupCheck();
     $("#stageMode").textContent = h.engine === "colab" ? "LIVE SERVER" : "MISCONFIGURED";
     $("#engineNote").textContent = h.engine==="colab"
-      ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.1") + " FINAL — no demo mode · Developer: RTBRT Studios"
-      : "Engine: MISCONFIGURED — set \"engine\": \"colab\" and colab_url in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios";
+      ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.2") + " FINAL · Developer: RTBRT Studios"
+      : "Engine: MISCONFIGURED — set \"engine\": \"colab\" and colab_url in config.json and restart server.py · Developer: RTBRT Studios";
   }).catch(function(){
-    state.serverOnline = false; showDemoBanner(true);
+    state.serverOnline = false; showOfflineBanner(true);
     $("#stageMode").textContent = "SERVER OFFLINE";
-    $("#engineNote").textContent = "Engine: SERVER OFFLINE — FINAL build has no demo. Open the site from server.py (port 8080) with your Colab notebook running · Developer: RTBRT Studios";
+    $("#engineNote").textContent = "Engine: SERVER OFFLINE — FINAL build generates only via the real API. Open the site from server.py (port 8080) with your Colab notebook running · Developer: RTBRT Studios";
+    showError("SERVER OFFLINE: the browser could not reach server.py (/api/health failed).\nFix: start `python server.py`, open http://YOUR-SERVER:8080 DIRECTLY (not a static preview/file), keep your Colab notebook + localtunnel running, then GENERATE again.");
   });
 }
 

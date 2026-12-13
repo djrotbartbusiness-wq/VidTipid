@@ -2,7 +2,7 @@
 """VidTipid server — by RTBRT Studios.
 
 Zero-dependency (Python 3.10+ stdlib only) web server for the VidTipid arcade
-AI video cabinet (FINAL release — no demo mode, no ComfyUI). Serves the site,
+AI video cabinet (FINAL release — real API only, no fake results). Serves the site,
 runs real generation jobs through your Colab FastAPI backend (POST /generate
 via Localtunnel), stores videos, and AUTO-DELETES every video older than
 7 days so server storage never fills up.
@@ -21,7 +21,7 @@ CONFIG_PATH = BASE / "config.json"
 
 def load_config():
     cfg = {
-        "engine": "colab",                     # FINAL: Colab API only. No demo mode, no ComfyUI.
+        "engine": "colab",                     # FINAL: Colab API only. Real generation or honest errors.
         "colab_url": "https://sad-hounds-tie.loca.lt",  # Localtunnel URL of the Colab FastAPI (update when it changes)
         "colab_timeout": 1800,                 # seconds to wait for a Colab generation
         "host": "0.0.0.0", "port": 8080,
@@ -45,7 +45,7 @@ OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 RETENTION_SEC = int(float(CFG.get("retention_days", 7)) * 86400)
-APP_VERSION = "1.0.1"  # final release: no demo/test mode — real Colab API generation only
+APP_VERSION = "1.0.2"  # final release: real Colab API generation only, errors shown verbatim
 MIN_RAM_OK = 8 * 1024 ** 3  # below this the 6.76 GB Turbo set cannot load reliably
 
 def total_ram_bytes():
@@ -569,7 +569,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
         # Always revalidate static assets: a stale cached app.js once caused
-        # users to see a removed demo mode after updating the server.
+        # users to see removed fake-result code after updating the server.
         self.send_header("Cache-Control", "no-cache, must-revalidate")
         if partial:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -713,7 +713,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     print("=" * 62, flush=True)
-    print(f"  VIDTIPID v{APP_VERSION} FINAL cabinet starting — RTBRT Studios (no demo mode)", flush=True)
+    print(f"  VIDTIPID v{APP_VERSION} FINAL cabinet starting — RTBRT Studios (real API only)", flush=True)
     if CFG.get("engine") != "colab":
         print("  WARNING: engine is not 'colab' - generation is DISABLED in the final build.", flush=True)
         print("  WARNING: set \"engine\": \"colab\" and colab_url in config.json and restart.", flush=True)

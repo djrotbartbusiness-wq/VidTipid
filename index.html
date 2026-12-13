@@ -9,7 +9,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=1.0.1">
+<link rel="stylesheet" href="css/style.css?v=1.0.2">
+<script>/* VidTipid build guard: if a cached old frontend meets this server, reload fresh assets once. */
+(function(){try{fetch('/api/health',{cache:'no-store'}).then(function(r){return r.json()}).then(function(h){if(h.version&&h.version!=='1.0.2'&&!sessionStorage.getItem('vt_reloaded_'+h.version)){sessionStorage.setItem('vt_reloaded_'+h.version,'1');location.replace(location.pathname+'?v='+h.version+location.hash);}}).catch(function(){});}catch(e){}})();
+</script>
 </head>
 <body>
 <div class="crt" aria-hidden="true"></div>
@@ -37,7 +40,7 @@
   <span>FREE SELF-HOSTED AI VIDEO ★ UNDER 7GB MODEL ★ PORTRAIT + LANDSCAPE ★ VIDEOS AUTO-DELETE AFTER 7 DAYS ★ NO API FEES ★ MADE BY RTBRT STUDIOS ★ INSERT COIN ★&nbsp;</span>
 </div></div>
 
-<div id="demoBanner" class="demo-banner" hidden>SERVER OFFLINE — you are NOT connected to <code>server.py</code>. Open this site from <code>http://YOUR-SERVER:8080</code> (not a static preview/file), with your Colab notebook + localtunnel running. FINAL build has no demo mode.</div>
+<div id="offlineBanner" class="offline-banner" hidden>SERVER OFFLINE — you are NOT connected to <code>server.py</code>. Open this site from <code>http://YOUR-SERVER:8080</code> (not a static preview/file), with your Colab notebook + localtunnel running.</div>
 
 <main id="app">
   <!-- ============ HOME / LANDING ============ -->
@@ -192,6 +195,11 @@
               <button id="deleteBtn" class="btn btn-danger" type="button">DELETE</button>
             </div>
           </div>
+          <div id="errorBox" class="errorbox" hidden>
+            <div class="errorbox-title">GENERATION ERROR — THE REAL API/SERVER SAID:</div>
+            <pre id="errorText" class="logbox"></pre>
+            <p class="hint">Fix the cause (SERVER page diagnostics list every FAIL), then press GENERATE again. Nothing fake is ever shown instead of a real error.</p>
+          </div>
         </div>
         <div class="panel tips-panel">
           <h3 class="panel-title-sm">PRO TIPS</h3>
@@ -277,13 +285,13 @@
 
 <footer class="footer">
   <svg class="footer-mark" viewBox="0 0 320 220" aria-hidden="true"><path d="M42 40 L160 196 L278 40" fill="none" stroke="#00e5ff" stroke-width="26" stroke-linejoin="miter"/><polygon points="160,78 160,118 196,98" fill="#ffe600"/></svg>
-  <p>VIDTIPID © 2026 <b>RTBRT STUDIOS</b> — ALL RIGHTS RESERVED · <b>v1.0.1 FINAL</b></p>
+  <p>VIDTIPID © 2026 <b>RTBRT STUDIOS</b> — ALL RIGHTS RESERVED · <b>v1.0.2 FINAL</b></p>
   <p class="fineprint">Open weights used under their licenses (Apache-2.0 etc.). Generated videos are yours. Server copies auto-delete after 7 days.</p>
   <p class="blink blink-cyan">PRESS START · GAME ON</p>
 </footer>
 
 <div id="toasts" aria-live="polite"></div>
-<script src="js/sound.js?v=1.0.1"></script>
-<script src="js/app.js?v=1.0.1"></script>
+<script src="js/sound.js?v=1.0.2"></script>
+<script src="js/app.js?v=1.0.2"></script>
 </body>
 </html>
