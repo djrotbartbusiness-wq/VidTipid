@@ -20,7 +20,9 @@ CONFIG_PATH = BASE / "config.json"
 
 def load_config():
     cfg = {
-        "engine": "comfyui",                   # FINAL: real model only ("comfyui"). Demo mode removed.
+        "engine": "comfyui",                   # FINAL: real models only ("comfyui" local | "colab" remote API). Demo mode removed.
+        "colab_url": "https://sad-hounds-tie.loca.lt",  # Localtunnel URL of the Colab FastAPI (update when it changes)
+        "colab_timeout": 1800,                 # seconds to wait for a Colab generation
         "device": "cpu",                       # "cpu" = RAM/CPU generation (no GPU) | "gpu"
         "comfy_launch": "python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188",
         "comfy_url": "http://127.0.0.1:8188",  # ComfyUI running on this server
@@ -214,7 +216,10 @@ def _enum_options(oi, cls, inp):
         return []
 
 def finish_job_file(job, fname):
-    w, h = dims_for(job["orientation"])
+    if job.get("_width") and job.get("_height"):
+        w, h = int(job["_width"]), int(job["_height"])
+    else:
+        w, h = dims_for(job["orientation"])
     p = OUTPUTS_DIR / fname
     created = time.time()
     meta = {"prompt": job.get("prompt", ""), "negative_prompt": job.get("negative_prompt", ""),
@@ -271,11 +276,34 @@ def diagnose(force=False):
     checks = []
     def add(name, ok, detail):
         checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
-    add("VidTipid engine", CFG.get("engine") == "comfyui",
-        f"engine={CFG.get('engine')} (must be comfyui), version={APP_VERSION}, device={CFG.get('device')}")
+    add("VidTipid engine", CFG.get("engine") in ("comfyui", "colab"),
+        f"engine={CFG.get('engine')} (must be comfyui or colab), version={APP_VERSION}, device={CFG.get('device')}")
     ram = total_ram_bytes()
     _min = min_ram_bytes()
-    add("RAM", ram >= _min, f"{ram/1024**3:.1f} GiB detected ({_min/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')})")
+    if CFG.get("engine") == "colab":
+        add("RAM (local)", True, "not used - generation runs on the remote Colab GPU")
+    else:
+        add("RAM", ram >= _min, f"{ram/1024**3:.1f} GiB detected ({_min/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')})")
+    if CFG.get("engine") == "colab":
+        base = str(CFG.get("colab_url", "")).rstrip("/")
+        reachable = False
+        try:
+            req = urllib.request.Request(base + "/openapi.json", headers={"Bypass-Tunnel-Reminder": "true"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                spec = json.loads(r.read().decode("utf-8", "replace"))
+            reachable = True
+            add("Colab API reachable", True, base)
+            has_gen = "/generate" in (spec.get("paths") or {})
+            add("Colab /generate endpoint", has_gen,
+                "POST /generate found in OpenAPI spec" if has_gen else "MISSING - wrong URL or wrong service behind this tunnel")
+        except Exception as e:
+            add("Colab API reachable", False,
+                f"{base}: {e} - is the Colab notebook + localtunnel still running? If the tunnel URL changed, update colab_url in config.json and restart VidTipid.")
+        data = {"ok": all(c["ok"] for c in checks), "reachable": reachable, "checks": checks,
+                "version": APP_VERSION, "engine": CFG.get("engine"), "device": CFG.get("device"),
+                "comfy_url": CFG.get("comfy_url"), "colab_url": base}
+        _DIAG_CACHE.update({"at": now, "data": data})
+        return data
     names = [Path(f["relpath"]).name for f in PRESETS.get(CFG.get("model_preset", "turbo5b"), PRESETS["turbo5b"])]
     unet = next((v for v in names if v.endswith(".gguf") and "umt5" not in v), names[0] if names else "")
     clip = next((v for v in names if "umt5" in v), "")
@@ -460,6 +488,116 @@ def run_comfy_job(job):
             finish_job_file(job, fname)
             return
 
+COLAB_DIMS = {"landscape": (832, 480), "portrait": (480, 832), "square": (640, 640)}
+
+def _find_url(obj):
+    if isinstance(obj, str):
+        return obj if obj.startswith(("http://", "https://")) else None
+    if isinstance(obj, dict):
+        for k in ("video_url", "url", "output_url", "result_url", "file_url", "download_url", "output", "result", "file", "path"):
+            v = obj.get(k)
+            if isinstance(v, str) and v.startswith(("http://", "https://")):
+                return v
+        for v in obj.values():
+            r = _find_url(v)
+            if r: return r
+    if isinstance(obj, list):
+        for v in obj:
+            r = _find_url(v)
+            if r: return r
+    return None
+
+def _find_b64(obj):
+    if isinstance(obj, dict):
+        for k in ("video_b64", "video_base64", "base64", "b64", "data"):
+            v = obj.get(k)
+            if isinstance(v, str) and len(v) > 200:
+                return v.split(",", 1)[-1] if v.startswith("data:") else v
+        for v in obj.values():
+            r = _find_b64(v)
+            if r: return r
+    if isinstance(obj, list):
+        for v in obj:
+            r = _find_b64(v)
+            if r: return r
+    return None
+
+def run_colab_job(job):
+    """Generate via the remote Colab FastAPI (POST /generate), then store like any local job."""
+    import base64
+    base = str(CFG.get("colab_url", "")).rstrip("/")
+    if not base:
+        job.update({"status": "error", "stage": "loading",
+                    "error": "colab_url is not configured in config.json (set your Localtunnel URL)."})
+        return
+    w, h = COLAB_DIMS.get(job["orientation"], COLAB_DIMS["landscape"])
+    frames = frames_for(job.get("duration") or 5, "turbo5b")  # full-length frames; lite cap is for local RAM only
+    payload = {"prompt": job.get("prompt", ""), "num_frames": frames, "width": w, "height": h}
+    timeout = int(CFG.get("colab_timeout", 1800))
+    job.update({"status": "running", "stage": "loading", "progress": 8,
+                "message": f"sending prompt to Colab GPU API ({base})…"})
+    req = urllib.request.Request(base + "/generate", data=json.dumps(payload).encode(),
+                                   headers={"Content-Type": "application/json", "Bypass-Tunnel-Reminder": "true"},
+                                   method="POST")
+    job.update({"stage": "diffusing", "progress": 45,
+                "message": "rendering on Colab GPU - this can take minutes. You can close this tab; the video will wait in GALLERY."})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ctype = r.headers.get("Content-Type", "")
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        try: detail = e.read().decode("utf-8", "replace")[:400]
+        except Exception: detail = ""
+        job.update({"status": "error", "stage": "diffusing",
+                    "error": f"Colab API returned HTTP {e.code}: {detail}"})
+        return
+    except Exception as e:
+        job.update({"status": "error", "stage": "loading",
+                    "error": f"Colab API unreachable at {base}: {e}. Is the Colab notebook + localtunnel still running? If the tunnel URL changed, update colab_url in config.json and restart VidTipid."})
+        return
+    fname = f"vidtipid_{job['id'][:8]}.mp4"
+    data = None
+    if ctype.startswith("video/") or raw[4:8] == b"ftyp":
+        data = raw
+    else:
+        try:
+            obj = json.loads(raw.decode("utf-8", "replace"))
+        except Exception:
+            job.update({"status": "error", "stage": "exporting",
+                        "error": f"Colab returned an unrecognized response (not JSON/video): {raw[:200]!r}"})
+            return
+        url = _find_url(obj)
+        if url:
+            if url.startswith("/"):
+                url = base + url
+            job.update({"stage": "exporting", "progress": 92, "message": "downloading finished video from Colab…"})
+            try:
+                req2 = urllib.request.Request(url, headers={"Bypass-Tunnel-Reminder": "true"})
+                with urllib.request.urlopen(req2, timeout=600) as r2:
+                    data = r2.read()
+            except Exception as e:
+                job.update({"status": "error", "stage": "exporting",
+                            "error": f"video URL returned by Colab could not be downloaded ({url}): {e}"})
+                return
+        else:
+            b64 = _find_b64(obj)
+            if b64:
+                try:
+                    data = base64.b64decode(b64)
+                except Exception as e:
+                    job.update({"status": "error", "stage": "exporting", "error": f"bad base64 video from Colab: {e}"})
+                    return
+            else:
+                job.update({"status": "error", "stage": "exporting",
+                            "error": f"Colab response contained no video URL or base64 data: {str(obj)[:300]}"})
+                return
+    if not data:
+        job.update({"status": "error", "stage": "exporting", "error": "Colab returned an empty video file."})
+        return
+    (OUTPUTS_DIR / fname).write_bytes(data)
+    job["_width"], job["_height"] = w, h
+    finish_job_file(job, fname)
+
 def worker_loop():
     while True:
         with QUEUE_LOCK:
@@ -472,9 +610,11 @@ def worker_loop():
         try:
             if CFG.get("engine") == "comfyui":
                 run_comfy_job(job)
+            elif CFG.get("engine") == "colab":
+                run_colab_job(job)
             else:
                 job.update({"status": "error", "stage": "loading",
-                            "error": "VidTipid FINAL has no demo mode. Set \"engine\": \"comfyui\" in config.json, start ComfyUI, then restart VidTipid."})
+                            "error": "VidTipid FINAL has no demo mode. Set \"engine\": \"comfyui\" (local ComfyUI) or \"colab\" (remote Colab API) in config.json, then restart VidTipid."})
         except Exception as e:
             job.update({"status": "error", "error": str(e)})
         log_line(f"job {job_id[:8]} finished: status={job.get('status')}")
@@ -547,6 +687,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self.send_json({"ok": True, "engine": CFG.get("engine", "comfyui"),
                                    "version": APP_VERSION, "device": CFG.get("device", "gpu"),
+                                   "colab_url": CFG.get("colab_url", ""),
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
         if path == "/api/diagnose":
             force = parse_qs(u.query).get("force", [""])[0] in ("1", "true")
@@ -574,6 +715,8 @@ class Handler(BaseHTTPRequestHandler):
                 "ram_ok": total_ram_bytes() >= min_ram_bytes(),
                 "ram_min_bytes": min_ram_bytes(),
                 "comfy_launch": CFG.get("comfy_launch", ""),
+                "colab_url": CFG.get("colab_url", ""),
+                "colab_reachable": bool(diagnose().get("reachable")) if CFG.get("engine") == "colab" else False,
                 "comfy_url": CFG.get("comfy_url"), "comfy_reachable": comfy_reachable() if CFG.get("engine") == "comfyui" else False,
                 "model_preset": CFG.get("model_preset", "balanced"),
                 "model_expected_bytes": sum(f["size_bytes"] for f in files),
@@ -677,11 +820,13 @@ def main():
     _ram = total_ram_bytes()
     print(f"  RAM detected: {_ram/1024**3:.1f} GiB", flush=True)
     _minram = min_ram_bytes()
-    if 0 < _ram < _minram:
+    if CFG.get("engine") == "colab":
+        print(f"  Colab mode: generation runs remotely at {CFG.get('colab_url')} (local RAM/GPU not used)", flush=True)
+    if 0 < _ram < _minram and CFG.get("engine") == "comfyui":
         print(f"  WARNING: RAM {_ram/1024**3:.1f} GiB is under the {_minram/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')}.", flush=True)
         print("  WARNING: generation will likely run out of memory. No T2V model fits in ~1 GiB RAM.", flush=True)
         print("  WARNING: use the 'lite' preset on 4 GiB+ machines, 'turbo5b' needs 8 GiB RAM or GPU.", flush=True)
-    if str(CFG.get("device", "")).lower() == "cpu":
+    if str(CFG.get("device", "")).lower() == "cpu" and CFG.get("engine") == "comfyui":
         print(f"  CPU/RAM mode: start ComfyUI with: {CFG.get('comfy_launch')}", flush=True)
     print(f"  open http://{CFG['host']}:{CFG['port']}  (use 127.0.0.1:{CFG['port']} on this machine)", flush=True)
     print("=" * 62, flush=True)

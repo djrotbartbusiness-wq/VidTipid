@@ -443,8 +443,11 @@ $("#copyDlCmd").addEventListener("click", function(){
 /* ---------------- server page ---------------- */
 function loadServer(){
   fetch("/api/server-status").then(function(r){ return r.json(); }).then(function(s){
+    var connLabel = s.engine==="colab"
+      ? (s.colab_reachable ? "COLAB ONLINE" : "COLAB OFFLINE")
+      : (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "MISCONFIGURED — engine must be comfyui or colab"));
     $("#srvEngine").textContent =
-      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "MISCONFIGURED — engine must be comfyui")) +
+      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + connLabel + (s.engine==="colab" && s.colab_url ? "\nCOLAB URL: " + s.colab_url : "") +
       "\nDEVICE: " + ((s.device||"gpu").toUpperCase()) + (s.device==="cpu" ? " (RAM/CPU generation)" : "") +
       "\nRAM: " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) + (s.ram_ok ? " OK" : " (!) UNDER 8GB — model may not load") : "unknown") +
       (s.engine==="comfyui" && !s.comfy_reachable && s.comfy_launch ? "\nSTART COMFYUI: " + s.comfy_launch : "");
@@ -487,10 +490,12 @@ function checkHealth(){
       return;
     }
     pickupCheck();
-    $("#stageMode").textContent = h.engine === "comfyui" ? "LIVE SERVER" : "MISCONFIGURED";
-    $("#engineNote").textContent = h.engine==="comfyui"
-      ? "Engine: ComfyUI (your model) · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
-      : "Engine: NOT COMFYUI — set \"engine\": \"comfyui\" in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios";
+    $("#stageMode").textContent = (h.engine === "comfyui" || h.engine === "colab") ? "LIVE SERVER" : "MISCONFIGURED";
+    $("#engineNote").textContent = h.engine==="colab"
+      ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
+      : (h.engine==="comfyui"
+        ? "Engine: ComfyUI (your model) · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
+        : "Engine: MISCONFIGURED — set \"engine\": \"comfyui\" or \"colab\" in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios");
   }).catch(function(){
     state.serverOnline = false; showDemoBanner(true);
     $("#stageMode").textContent = "SERVER OFFLINE";

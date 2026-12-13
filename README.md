@@ -122,6 +122,14 @@ Tip: a 0.8× latent multiplier can reduce Turbo oversaturation (ComfyUI node).
 
 ## Notes
 
+- **Colab API engine** (`"engine": "colab"`): set `colab_url` to your Localtunnel
+  URL (e.g. `https://sad-hounds-tie.loca.lt`). VidTipid POSTs
+  `{prompt, num_frames, width, height}` to `/generate` server-side (with the
+  `Bypass-Tunnel-Reminder` header), accepts a video URL, raw MP4, or base64 in
+  the response, and stores it in GALLERY like any local render. Localtunnel URLs
+  change on every restart — update `colab_url` + restart `server.py` when they do.
+  Keep the Colab notebook running while generating; switch back with
+  `"engine": "comfyui"` anytime.
 - **FINAL build — no demo/test mode.** Every generation runs through ComfyUI with
   your downloaded model. If ComfyUI, a node, or a model file is missing, the job
   fails with the exact reason (checked via ComfyUI `/object_info`) instead of a

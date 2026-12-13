@@ -1,5 +1,7 @@
 {
-  "engine": "comfyui",
+  "engine": "colab",
+  "colab_url": "https://sad-hounds-tie.loca.lt",
+  "colab_timeout": 1800,
   "device": "cpu",
   "comfy_launch": "python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188",
   "comfy_url": "http://127.0.0.1:8188",
