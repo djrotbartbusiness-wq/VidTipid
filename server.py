@@ -45,7 +45,7 @@ OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 RETENTION_SEC = int(float(CFG.get("retention_days", 7)) * 86400)
-APP_VERSION = "1.0.0"  # final release: no demo/test mode — real Colab API generation only
+APP_VERSION = "1.0.1"  # final release: no demo/test mode — real Colab API generation only
 MIN_RAM_OK = 8 * 1024 ** 3  # below this the 6.76 GB Turbo set cannot load reliably
 
 def total_ram_bytes():

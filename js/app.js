@@ -4,7 +4,7 @@
 var $ = function(s, r){ return (r||document).querySelector(s); };
 var $$ = function(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); };
 var Snd = window.VT.Sound;
-var VT_BUILD = "1.0.0"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
+var VT_BUILD = "1.0.1"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
 
 var state = {
   page: "home", orientation: "landscape", credits: 0, serverOnline: false,
@@ -490,7 +490,7 @@ function checkHealth(){
     pickupCheck();
     $("#stageMode").textContent = h.engine === "colab" ? "LIVE SERVER" : "MISCONFIGURED";
     $("#engineNote").textContent = h.engine==="colab"
-      ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
+      ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.1") + " FINAL — no demo mode · Developer: RTBRT Studios"
       : "Engine: MISCONFIGURED — set \"engine\": \"colab\" and colab_url in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios";
   }).catch(function(){
     state.serverOnline = false; showDemoBanner(true);
