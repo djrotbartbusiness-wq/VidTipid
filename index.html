@@ -115,6 +115,14 @@
           <button type="button" class="chip">smooth slow motion</button>
         </div>
 
+        <label class="flabel" for="modelSel">MODEL (RUNNING ON YOUR COLAB SESSION)</label>
+        <select id="modelSel" class="sel">
+          <option value="">COLAB DEFAULT MODEL</option>
+          <option value="wan2.1">Wan2.1 T2V 1.3B (Colab)</option>
+          <option value="dreamvideo-omni">DreamVideo-Omni (Colab)</option>
+          <option value="wan2.1-vace-1.3b">Wan2.1 VACE 1.3B (Colab)</option>
+        </select>
+
         <label class="flabel">ORIENTATION</label>
         <div class="seg-toggle" id="orientationToggle" role="radiogroup" aria-label="Orientation">
           <button type="button" data-orient="landscape" class="segbtn is-on" role="radio" aria-checked="true">▭ LANDSCAPE 16:9 · 832×480</button>

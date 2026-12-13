@@ -200,7 +200,8 @@ $("#genForm").addEventListener("submit", function(e){
     orientation: state.orientation,
     duration: parseInt($("#durationSel").value,10),
     steps: QUALITY_STEPS[$("#qualitySel").value] || 24,
-    seed: parseInt($("#seedInput").value,10) || 0
+    seed: parseInt($("#seedInput").value,10) || 0,
+    model: ($("#modelSel") ? $("#modelSel").value : "")
   };
   $("#resultVideo").hidden = true;
   $("#screenEmpty").hidden = false; $("#resultMeta").hidden = true;
@@ -261,7 +262,7 @@ function finishJob(st){
   var meta = $("#resultMeta"); meta.hidden = false;
   $("#resultInfo").textContent =
     (st.prompt||"") + "  ·  " + (st.width||"?") + "×" + (st.height||"?") +
-    "  ·  SEED " + (st.seed!=null?st.seed:"?") + (st.size_bytes ? "  ·  " + fmtMB(st.size_bytes) : "");
+    (st.model ? "  ·  MODEL " + st.model : "") + "  ·  SEED " + (st.seed!=null?st.seed:"?") + (st.size_bytes ? "  ·  " + fmtMB(st.size_bytes) : "");
   if(st.expires_at){
     $("#resultExpiry").textContent = expiryText(st.expires_at);
     $("#resultExpiry").hidden = false;
@@ -490,20 +491,34 @@ $("#refreshServerBtn").addEventListener("click", function(){
   }).catch(function(){ toast("Server offline — no sweep ran.", true); loadServer(); });
 });
 
+/* ---------------- colab model selector ---------------- */
+function populateModels(list){
+  var sel = $("#modelSel"); if(!sel || !list || !list.length) return;
+  var cur = sel.value;
+  sel.innerHTML = "";
+  var o0 = document.createElement("option");
+  o0.value = ""; o0.textContent = "COLAB DEFAULT MODEL"; sel.appendChild(o0);
+  list.forEach(function(m){
+    var o = document.createElement("option");
+    o.value = m.id; o.textContent = m.label || m.id; sel.appendChild(o);
+  });
+  if(cur) sel.value = cur;
+}
+
 /* ---------------- health / mode ---------------- */
 function showOfflineBanner(show){ var b = $("#offlineBanner"); if(b) b.hidden = !show; }
 function checkHealth(){
   fetch("/api/health").then(function(r){ return r.json(); }).then(function(h){
     state.serverOnline = true; state.engine = h.engine || "colab";
     showOfflineBanner(false);
-    // Stale-frontend guard: a cached old app.js (e.g. with fake-result code
-    // mode) reloads once with the server's version instead of running wrong code.
+    // Stale-frontend guard: a cached old app.js reloads once with the
+    // server's version instead of running wrong code.
     if(h.version && h.version !== VT_BUILD && !sessionStorage.getItem("vidtipid_reloaded_" + h.version)){
       sessionStorage.setItem("vidtipid_reloaded_" + h.version, "1");
       location.replace(location.pathname + "?v=" + h.version + location.hash);
       return;
     }
-    pickupCheck();
+    pickupCheck(); populateModels(h.colab_models);
     $("#stageMode").textContent = h.engine === "colab" ? "LIVE SERVER" : "MISCONFIGURED";
     $("#engineNote").textContent = h.engine==="colab"
       ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.2") + " FINAL · Developer: RTBRT Studios"

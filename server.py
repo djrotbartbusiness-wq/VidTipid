@@ -24,6 +24,11 @@ def load_config():
         "engine": "colab",                     # FINAL: Colab API only. Real generation or honest errors.
         "colab_url": "https://sad-hounds-tie.loca.lt",  # Localtunnel URL of the Colab FastAPI (update when it changes)
         "colab_timeout": 1800,                 # seconds to wait for a Colab generation
+        "colab_models": [                      # models selectable in the UI; ids must match your notebook's model keys
+            {"id": "wan2.1", "label": "Wan2.1 T2V 1.3B (Colab)"},
+            {"id": "dreamvideo-omni", "label": "DreamVideo-Omni (Colab)"},
+            {"id": "wan2.1-vace-1.3b", "label": "Wan2.1 VACE 1.3B (Colab)"},
+        ],
         "host": "0.0.0.0", "port": 8080,
         "retention_days": 7,                   # auto-delete videos older than this
         "model_preset": "lite",                # informational (Colab hosts the model); used by /api/models
@@ -37,9 +42,25 @@ def load_config():
         print("[config] WARNING could not parse config.json:", e, flush=True)
     cfg["port"] = int(os.environ.get("PORT", cfg["port"]))
     cfg["host"] = os.environ.get("HOST", cfg["host"])
+    _models = []
+    for m in cfg.get("colab_models") or []:
+        if isinstance(m, dict) and m.get("id"):
+            _models.append({"id": str(m["id"])[:64], "label": str(m.get("label") or m["id"])[:80]})
+        elif isinstance(m, str) and m:
+            _models.append({"id": m[:64], "label": m[:80]})
+    cfg["colab_models"] = _models
     return cfg
 
 CFG = load_config()
+
+def colab_models():
+    return list(CFG.get("colab_models") or [])
+
+def valid_model_id(raw):
+    ids = [m["id"] for m in colab_models()]
+    if raw in ids:
+        return raw
+    return ids[0] if ids else (str(raw)[:64] if raw else "")
 MODELS_DIR = (BASE / CFG["models_dir"])
 OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
@@ -252,6 +273,8 @@ def diagnose(force=False):
             has_gen = "/generate" in paths
             add("Colab /generate endpoint", has_gen,
                 "POST /generate found in OpenAPI spec" if has_gen else "MISSING - wrong URL or wrong service behind this tunnel")
+            add("Colab model selection", bool(colab_models()),
+                ", ".join(m["id"] for m in colab_models()) or "no models configured - add colab_models to config.json")
             has_status = any(str(p).startswith("/status") for p in paths)
             has_download = any(str(p).startswith("/download") for p in paths)
             add("Colab async endpoints (/status + /download)", True,
@@ -408,7 +431,8 @@ def run_colab_job(job):
     w, h = COLAB_DIMS.get(job["orientation"], COLAB_DIMS["landscape"])
     frames = frames_for(job.get("duration") or 5, "turbo5b")  # full-length frames; lite cap is for local RAM only
     payload = {"prompt": job.get("prompt", ""), "num_frames": frames, "width": w, "height": h,
-               "num_inference_steps": int(job.get("steps") or 30)}
+               "num_inference_steps": int(job.get("steps") or 30),
+               "model": valid_model_id(job.get("model"))}
     timeout = int(CFG.get("colab_timeout", 1800))
     t0 = time.time()
     job.update({"status": "running", "stage": "loading", "progress": 8,
@@ -592,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self.send_json({"ok": True, "engine": CFG.get("engine", "colab"),
                                    "version": APP_VERSION,
-                                   "colab_url": CFG.get("colab_url", ""),
+                                   "colab_url": CFG.get("colab_url", ""), "colab_models": colab_models(),
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
         if path == "/api/diagnose":
             force = parse_qs(u.query).get("force", [""])[0] in ("1", "true")
@@ -618,7 +642,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ram_total_bytes": total_ram_bytes(),
                 "ram_ok": total_ram_bytes() >= min_ram_bytes(),
                 "ram_min_bytes": min_ram_bytes(),
-                "colab_url": CFG.get("colab_url", ""),
+                "colab_url": CFG.get("colab_url", ""), "colab_models": colab_models(),
                 "colab_reachable": bool(diagnose().get("reachable")),
                 "model_preset": CFG.get("model_preset", "balanced"),
                 "model_expected_bytes": sum(f["size_bytes"] for f in files),
@@ -637,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
             if not job: return self.send_json({"error": "job not found"}, 404)
             return self.send_json({k: job.get(k) for k in
                 ("id","status","progress","stage","message","error","prompt","orientation",
-                 "width","height","seed","filename","video_url","expires_at","size_bytes")})
+                 "width","height","seed","model","filename","video_url","expires_at","size_bytes")})
         if path.startswith("/outputs/"):
             name = Path(path[len("/outputs/"):]).name
             want_download = parse_qs(u.query).get("download", [""])[0] in ("1", "true")
@@ -685,10 +709,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception: steps = 24
             try: seed = int(data.get("seed") or 0)
             except Exception: seed = 0
+            model_id = valid_model_id(data.get("model") or "")
             job_id = str(uuid.uuid4())
             job = {"id": job_id, "status": "queued", "stage": "queued", "progress": 0,
                    "prompt": prompt[:600], "negative_prompt": (data.get("negative_prompt") or "")[:400],
-                   "orientation": orient, "duration": duration, "steps": steps, "seed": seed,
+                   "orientation": orient, "duration": duration, "steps": steps, "seed": seed, "model": model_id,
                    "message": "queued behind other players…"}
             with JOBS_LOCK: JOBS[job_id] = job
             with QUEUE_LOCK: JOB_QUEUE.append(job_id)

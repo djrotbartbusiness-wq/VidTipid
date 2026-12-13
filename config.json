@@ -2,6 +2,11 @@
   "engine": "colab",
   "colab_url": "https://sad-hounds-tie.loca.lt",
   "colab_timeout": 1800,
+  "colab_models": [
+    {"id": "wan2.1", "label": "Wan2.1 T2V 1.3B (Colab)"},
+    {"id": "dreamvideo-omni", "label": "DreamVideo-Omni (Colab)"},
+    {"id": "wan2.1-vace-1.3b", "label": "Wan2.1 VACE 1.3B (Colab)"}
+  ],
   "host": "0.0.0.0",
   "port": 8080,
   "retention_days": 7,

@@ -91,12 +91,24 @@ and adapt the two marked lines to your pipeline variable names):
 ```python
 from fastapi.responses import FileResponse
 
+# 1) Add a model field to your GenerationRequest schema:
+#    class GenerationRequest(BaseModel): ... model: str = "wan2.1"
+#    (model ids must match "colab_models" in VidTipid's config.json)
+
+# 2) Map ids to your already-loaded pipelines (adapt variable names):
+PIPES = {
+    "wan2.1": wan_pipe,              # your loaded Wan2.1 T2V pipeline
+    "dreamvideo-omni": omni_pipe,    # your loaded DreamVideo-Omni pipeline
+    # "wan2.1-vace-1.3b": vace_pipe,  # optional: WanVideoWrapper/VACE pipeline (shared notebook)
+}
+
 latest = {"path": None, "done": False, "error": None}
 
 @app.post("/generate")
 def generate_video(req: GenerationRequest):
+    pipe = PIPES.get(req.model) or PIPES["wan2.1"]
     out_path = "/content/output.mp4"          # <-- your existing output filename
-    # >>> your existing generation call, e.g.:
+    # >>> your existing generation call on the selected pipe, e.g.:
     # frames = pipe(req.prompt, num_frames=req.num_frames, width=req.width, height=req.height)
     # export_to_video(frames, out_path, fps=16)
     latest.update({"path": out_path, "done": True, "error": None})
