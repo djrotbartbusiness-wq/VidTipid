@@ -2,14 +2,10 @@
   "engine": "colab",
   "colab_url": "https://sad-hounds-tie.loca.lt",
   "colab_timeout": 1800,
-  "device": "cpu",
-  "comfy_launch": "python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188",
-  "comfy_url": "http://127.0.0.1:8188",
   "host": "0.0.0.0",
   "port": 8080,
   "retention_days": 7,
   "model_preset": "lite",
-  "comfy_clip_type": "wan",
   "models_dir": "models",
   "outputs_dir": "outputs"
 }

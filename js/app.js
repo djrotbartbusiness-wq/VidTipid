@@ -8,7 +8,7 @@ var VT_BUILD = "1.0.0"; // must match APP_VERSION in server.py; mismatch auto-re
 
 var state = {
   page: "home", orientation: "landscape", credits: 0, serverOnline: false,
-  engine: "comfyui", currentJob: null, currentVideo: null, pollTimer: null,
+  engine: "colab", currentJob: null, currentVideo: null, pollTimer: null,
   lastMilestone: -1
 };
 var ORIENT = {
@@ -200,7 +200,7 @@ $("#genForm").addEventListener("submit", function(e){
   if(!state.serverOnline){
     setGenerating(false); rigShow(false);
     $("#stageLabel").textContent = "SERVER OFFLINE";
-    toast("SERVER OFFLINE — FINAL build has no demo mode. Start server.py + ComfyUI on this origin, then reload.", true);
+    toast("SERVER OFFLINE — FINAL build has no demo mode. Start server.py on this origin (port 8080), then reload.", true);
     Snd.error(); return;
   }
   fetch("/api/generate", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(payload)})
@@ -263,7 +263,7 @@ function finishJob(st){
   } else {
     dl.hidden = true; $("#copyLinkBtn").hidden = true; $("#deleteBtn").hidden = true;
     $("#stageLabel").textContent = "ERROR — NO VIDEO RETURNED";
-    toast("The server finished without a video file. Check the SERVER page and ComfyUI console.", true);
+    toast("The server finished without a video file. Check the SERVER page diagnostics.", true);
     Snd.error();
   }
   if(st.video_url){
@@ -445,12 +445,10 @@ function loadServer(){
   fetch("/api/server-status").then(function(r){ return r.json(); }).then(function(s){
     var connLabel = s.engine==="colab"
       ? (s.colab_reachable ? "COLAB ONLINE" : "COLAB OFFLINE")
-      : (s.comfy_reachable ? "ComfyUI ONLINE" : (s.engine==="comfyui" ? "ComfyUI OFFLINE" : "MISCONFIGURED — engine must be comfyui or colab"));
+      : "MISCONFIGURED — engine must be colab";
     $("#srvEngine").textContent =
-      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + connLabel + (s.engine==="colab" && s.colab_url ? "\nCOLAB URL: " + s.colab_url : "") +
-      "\nDEVICE: " + ((s.device||"gpu").toUpperCase()) + (s.device==="cpu" ? " (RAM/CPU generation)" : "") +
-      "\nRAM: " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) + (s.ram_ok ? " OK" : " (!) UNDER 8GB — model may not load") : "unknown") +
-      (s.engine==="comfyui" && !s.comfy_reachable && s.comfy_launch ? "\nSTART COMFYUI: " + s.comfy_launch : "");
+      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + connLabel + (s.colab_url ? "\nCOLAB URL: " + s.colab_url : "") +
+      "\nLOCAL RAM (not used — Colab GPU generates): " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) : "unknown");
     if(s.diagnostics && s.diagnostics.checks){
       $("#srvEngine").textContent += "\n--- DIAGNOSTICS (fix every FAIL) ---\n" +
         s.diagnostics.checks.map(function(c){ return (c.ok ? "PASS" : "FAIL") + " - " + c.name + ": " + c.detail; }).join("\n");
@@ -480,7 +478,7 @@ $("#refreshServerBtn").addEventListener("click", function(){
 function showDemoBanner(show){ $("#demoBanner").hidden = !show; }
 function checkHealth(){
   fetch("/api/health").then(function(r){ return r.json(); }).then(function(h){
-    state.serverOnline = true; state.engine = h.engine || "comfyui";
+    state.serverOnline = true; state.engine = h.engine || "colab";
     showDemoBanner(false);
     // Stale-frontend guard: a cached old app.js (e.g. with the removed demo
     // mode) reloads once with the server's version instead of running wrong code.
@@ -490,16 +488,14 @@ function checkHealth(){
       return;
     }
     pickupCheck();
-    $("#stageMode").textContent = (h.engine === "comfyui" || h.engine === "colab") ? "LIVE SERVER" : "MISCONFIGURED";
+    $("#stageMode").textContent = h.engine === "colab" ? "LIVE SERVER" : "MISCONFIGURED";
     $("#engineNote").textContent = h.engine==="colab"
       ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
-      : (h.engine==="comfyui"
-        ? "Engine: ComfyUI (your model) · v" + (h.version||"1.0.0") + " FINAL — no demo mode · Developer: RTBRT Studios"
-        : "Engine: MISCONFIGURED — set \"engine\": \"comfyui\" or \"colab\" in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios");
+      : "Engine: MISCONFIGURED — set \"engine\": \"colab\" and colab_url in config.json and restart server.py (demo mode removed in FINAL) · Developer: RTBRT Studios";
   }).catch(function(){
     state.serverOnline = false; showDemoBanner(true);
     $("#stageMode").textContent = "SERVER OFFLINE";
-    $("#engineNote").textContent = "Engine: SERVER OFFLINE — FINAL build has no demo. Open the site from server.py (port 8080) with ComfyUI running · Developer: RTBRT Studios";
+    $("#engineNote").textContent = "Engine: SERVER OFFLINE — FINAL build has no demo. Open the site from server.py (port 8080) with your Colab notebook running · Developer: RTBRT Studios";
   });
 }
 

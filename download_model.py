@@ -166,7 +166,7 @@ def main():
                     "files": [{"repo": r, "path": p, "local": l, "bytes": s} for r, p, l, s in files]}
         (dest_root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         print(f"  DOWNLOAD COMPLETE ✓  {human(total)} in {dest_root}")
-        print("  Next: point ComfyUI (with ComfyUI-GGUF) at these folders, set config.json engine=comfyui,")
+        print("  Next: use these weights in your generation backend (e.g. your Colab notebook),")
         print("        then run: python server.py")
     else:
         print("  DOWNLOAD INCOMPLETE — re-run the same command; completed parts resume automatically.")

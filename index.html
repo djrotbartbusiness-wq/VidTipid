@@ -37,7 +37,7 @@
   <span>FREE SELF-HOSTED AI VIDEO ★ UNDER 7GB MODEL ★ PORTRAIT + LANDSCAPE ★ VIDEOS AUTO-DELETE AFTER 7 DAYS ★ NO API FEES ★ MADE BY RTBRT STUDIOS ★ INSERT COIN ★&nbsp;</span>
 </div></div>
 
-<div id="demoBanner" class="demo-banner" hidden>SERVER OFFLINE — you are NOT connected to <code>server.py</code>. Open this site from <code>http://YOUR-SERVER:8080</code> (not a static preview/file), with ComfyUI running on port 8188. FINAL build has no demo mode.</div>
+<div id="demoBanner" class="demo-banner" hidden>SERVER OFFLINE — you are NOT connected to <code>server.py</code>. Open this site from <code>http://YOUR-SERVER:8080</code> (not a static preview/file), with your Colab notebook + localtunnel running. FINAL build has no demo mode.</div>
 
 <main id="app">
   <!-- ============ HOME / LANDING ============ -->
@@ -267,9 +267,9 @@
     <div class="panel">
       <h3 class="panel-title-sm">HOW TO HOST (3 STEPS)</h3>
       <ol class="steps">
-        <li>On the server: <code>python download_model.py --preset turbo5b</code> — watch the progress bars. Total: <b>6.76 GB</b>.</li>
-        <li>Run ComfyUI with ComfyUI-GGUF and point it at the downloaded <code>models/</code> files (README has exact folders).</li>
-        <li>Run <code>python server.py</code>, open <code>http://YOUR-SERVER:8080</code>. Done — free generations forever, videos auto-delete after 7 days.</li>
+        <li>Start your <b>Colab notebook</b> (FastAPI video model + localtunnel) and copy its <code>https://....loca.lt</code> URL.</li>
+        <li>In <code>config.json</code> set <code>"colab_url"</code> to that URL (<code>"engine": "colab"</code> is already set). Restart <code>server.py</code> whenever the tunnel URL changes.</li>
+        <li>Run <code>python server.py</code>, open <code>http://YOUR-SERVER:8080</code> and GENERATE. Videos are saved to GALLERY and auto-delete after 7 days.</li>
       </ol>
     </div>
   </section>

@@ -2,12 +2,13 @@
 """VidTipid server — by RTBRT Studios.
 
 Zero-dependency (Python 3.10+ stdlib only) web server for the VidTipid arcade
-AI video cabinet (FINAL release — no demo mode). Serves the site, runs real
-generation jobs through a ComfyUI backend on the same server, stores videos, and AUTO-DELETES every
-video older than 7 days so server storage never fills up.
+AI video cabinet (FINAL release — no demo mode, no ComfyUI). Serves the site,
+runs real generation jobs through your Colab FastAPI backend (POST /generate
+via Localtunnel), stores videos, and AUTO-DELETES every video older than
+7 days so server storage never fills up.
 
 Run:  python server.py        ->  http://0.0.0.0:8080
-Config: config.json (engine, ComfyUI URL, port, retention days, model preset)
+Config: config.json (engine=colab, colab_url, port, retention days)
 """
 import json, os, re, shutil, subprocess, sys, threading, time, urllib.request, urllib.error, uuid
 from collections import deque
@@ -20,16 +21,12 @@ CONFIG_PATH = BASE / "config.json"
 
 def load_config():
     cfg = {
-        "engine": "comfyui",                   # FINAL: real models only ("comfyui" local | "colab" remote API). Demo mode removed.
+        "engine": "colab",                     # FINAL: Colab API only. No demo mode, no ComfyUI.
         "colab_url": "https://sad-hounds-tie.loca.lt",  # Localtunnel URL of the Colab FastAPI (update when it changes)
         "colab_timeout": 1800,                 # seconds to wait for a Colab generation
-        "device": "cpu",                       # "cpu" = RAM/CPU generation (no GPU) | "gpu"
-        "comfy_launch": "python main.py --cpu --lowvram --listen 127.0.0.1 --port 8188",
-        "comfy_url": "http://127.0.0.1:8188",  # ComfyUI running on this server
         "host": "0.0.0.0", "port": 8080,
         "retention_days": 7,                   # auto-delete videos older than this
-        "model_preset": "turbo5b",             # turbo5b | balanced | q8 | ltx
-        "comfy_clip_type": "wan",
+        "model_preset": "lite",                # informational (Colab hosts the model); used by /api/models
         "models_dir": "models",
         "outputs_dir": "outputs",
     }
@@ -48,7 +45,7 @@ OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 RETENTION_SEC = int(float(CFG.get("retention_days", 7)) * 86400)
-APP_VERSION = "1.0.0"  # final release: no demo/test mode — real ComfyUI generation only
+APP_VERSION = "1.0.0"  # final release: no demo/test mode — real Colab API generation only
 MIN_RAM_OK = 8 * 1024 ** 3  # below this the 6.76 GB Turbo set cannot load reliably
 
 def total_ram_bytes():
@@ -205,16 +202,6 @@ def frames_for(duration, preset=None):
         n = min(n, 33)  # low-RAM cap: ~2s of frames keeps activation memory minimal
     return n
 
-class ComfyError(Exception):
-    """ComfyUI-side problem with a user-readable explanation (never a silent fallback)."""
-    pass
-
-def _enum_options(oi, cls, inp):
-    try:
-        return list(oi.get(cls, {}).get("input", {}).get("required", {}).get(inp, [[]])[0])
-    except Exception:
-        return []
-
 def finish_job_file(job, fname):
     if job.get("_width") and job.get("_height"):
         w, h = int(job["_width"]), int(job["_height"])
@@ -236,57 +223,25 @@ def finish_job_file(job, fname):
                 "size_bytes": p.stat().st_size if p.exists() else 0,
                 "message": "done"})
 
-def comfy_request(path, data=None, timeout=30):
-    url = CFG["comfy_url"].rstrip("/") + path
-    body = json.dumps(data).encode() if data is not None else None
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", "replace")
-        detail = raw[:600]
-        try:
-            parsed = json.loads(raw)
-            parts = []
-            msg = (parsed.get("error") or {}).get("message")
-            if msg: parts.append(str(msg))
-            for nid, nd in (parsed.get("node_errors") or {}).items():
-                for er in (nd.get("errors") or []):
-                    parts.append(f"node {nid}: {er.get('message','')} {er.get('details','')}".strip())
-            if parts: detail = " | ".join(p for p in parts if p)[:800]
-        except Exception:
-            pass
-        raise ComfyError(f"HTTP {e.code} from ComfyUI{path}: {detail}")
-
-def comfy_reachable(timeout=2.5):
-    try:
-        comfy_request("/system_stats", timeout=timeout); return True
-    except Exception:
-        return False
-
 _DIAG_CACHE = {"at": 0.0, "data": None}
 
 def diagnose(force=False):
-    """One-shot health checklist: engine, RAM, ComfyUI reachability, GGUF nodes,
-    and whether ComfyUI can actually SEE each model file. Shown on the SERVER page."""
+    """Health checklist for the Colab API engine. Shown on the SERVER page."""
     now = time.time()
     if not force and _DIAG_CACHE["data"] is not None and now - _DIAG_CACHE["at"] < 20:
         return _DIAG_CACHE["data"]
     checks = []
     def add(name, ok, detail):
         checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
-    add("VidTipid engine", CFG.get("engine") in ("comfyui", "colab"),
-        f"engine={CFG.get('engine')} (must be comfyui or colab), version={APP_VERSION}, device={CFG.get('device')}")
-    ram = total_ram_bytes()
-    _min = min_ram_bytes()
-    if CFG.get("engine") == "colab":
-        add("RAM (local)", True, "not used - generation runs on the remote Colab GPU")
+    add("VidTipid engine", CFG.get("engine") == "colab",
+        f"engine={CFG.get('engine')} (must be colab), version={APP_VERSION}")
+    add("Local RAM (not used)", True,
+        f"{total_ram_bytes()/1024**3:.1f} GiB on this server - generation runs on the Colab GPU")
+    base = str(CFG.get("colab_url", "")).rstrip("/")
+    reachable = False
+    if not base:
+        add("Colab API reachable", False, "colab_url is empty - set it in config.json to your Localtunnel URL")
     else:
-        add("RAM", ram >= _min, f"{ram/1024**3:.1f} GiB detected ({_min/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')})")
-    if CFG.get("engine") == "colab":
-        base = str(CFG.get("colab_url", "")).rstrip("/")
-        reachable = False
         try:
             req = urllib.request.Request(base + "/openapi.json", headers={"Bypass-Tunnel-Reminder": "true"})
             with urllib.request.urlopen(req, timeout=10) as r:
@@ -298,195 +253,11 @@ def diagnose(force=False):
                 "POST /generate found in OpenAPI spec" if has_gen else "MISSING - wrong URL or wrong service behind this tunnel")
         except Exception as e:
             add("Colab API reachable", False,
-                f"{base}: {e} - is the Colab notebook + localtunnel still running? If the tunnel URL changed, update colab_url in config.json and restart VidTipid.")
-        data = {"ok": all(c["ok"] for c in checks), "reachable": reachable, "checks": checks,
-                "version": APP_VERSION, "engine": CFG.get("engine"), "device": CFG.get("device"),
-                "comfy_url": CFG.get("comfy_url"), "colab_url": base}
-        _DIAG_CACHE.update({"at": now, "data": data})
-        return data
-    names = [Path(f["relpath"]).name for f in PRESETS.get(CFG.get("model_preset", "turbo5b"), PRESETS["turbo5b"])]
-    unet = next((v for v in names if v.endswith(".gguf") and "umt5" not in v), names[0] if names else "")
-    clip = next((v for v in names if "umt5" in v), "")
-    vae = next((v for v in names if v.endswith(".safetensors")), "")
-    reachable, oi = False, {}
-    try:
-        oi = comfy_request("/object_info", timeout=8)
-        reachable = True
-    except Exception as e:
-        add("ComfyUI reachable", False,
-            f"{CFG.get('comfy_url')}: {e}. Start it with: {CFG.get('comfy_launch', 'python main.py --cpu --lowvram')}")
-    if reachable:
-        add("ComfyUI reachable", True, str(CFG.get("comfy_url")))
-        add("ComfyUI-GGUF node (UnetLoaderGGUF)", "UnetLoaderGGUF" in oi,
-            "present" if "UnetLoaderGGUF" in oi else "MISSING - clone city96/ComfyUI-GGUF into ComfyUI/custom_nodes, restart ComfyUI")
-        add("CLIPLoaderGGUF node", "CLIPLoaderGGUF" in oi,
-            "present" if "CLIPLoaderGGUF" in oi else "MISSING - ComfyUI-GGUF not loaded in ComfyUI")
-        add("Transformer visible to ComfyUI", unet in _enum_options(oi, "UnetLoaderGGUF", "unet_name"),
-            f"{unet} must be in ComfyUI/models/diffusion_models/")
-        add("Text encoder visible to ComfyUI", clip in _enum_options(oi, "CLIPLoaderGGUF", "clip_name"),
-            f"{clip} must be in ComfyUI/models/text_encoders/")
-        add("VAE visible to ComfyUI", vae in _enum_options(oi, "VAELoader", "vae_name"),
-            f"{vae} must be in ComfyUI/models/vae/")
-        add("EmptyHunyuanLatentVideo node", "EmptyHunyuanLatentVideo" in oi,
-            "present" if "EmptyHunyuanLatentVideo" in oi else "MISSING - update ComfyUI (git pull) and restart it")
-        has_save = ("SaveVideo" in oi and "CreateVideo" in oi) or "VHS_VideoCombine" in oi
-        add("Video save node", has_save,
-            "present" if has_save else "MISSING - update ComfyUI or install ComfyUI-VideoHelperSuite")
+                f"{base}: {e} - is the Colab notebook + localtunnel still running? If the URL changed, update colab_url in config.json and restart VidTipid.")
     data = {"ok": all(c["ok"] for c in checks), "reachable": reachable, "checks": checks,
-            "version": APP_VERSION, "engine": CFG.get("engine"), "device": CFG.get("device"),
-            "comfy_url": CFG.get("comfy_url")}
+            "version": APP_VERSION, "engine": CFG.get("engine"), "colab_url": base}
     _DIAG_CACHE.update({"at": now, "data": data})
     return data
-
-def resolve_workflow(job, oi):
-    """Build the ComfyUI workflow verified against THIS ComfyUI's /object_info.
-
-    Raises ComfyError with an exact, actionable message when a node or model
-    file is missing — the final build never falls back to a fake demo result.
-    """
-    preset = CFG.get("model_preset", "balanced")
-    w, h = dims_for(job["orientation"], preset)
-    # Wan2.2 Turbo is distilled: 4 steps, CFG 1, Euler/simple (per Turbo GGUF repo guidance).
-    # Wan2.1 presets use the model-card recipe: shift 8, CFG 6, UniPC/simple, requested steps.
-    if preset == "turbo5b":
-        shift, cfg, steps, sampler, scheduler = 5.0, 1.0, 4, "euler", "simple"
-    else:
-        shift, cfg, steps, sampler, scheduler = 8.0, 6.0, int(job.get("steps") or 24), "uni_pc", "simple"
-    files = [Path(f["relpath"]).name for f in PRESETS.get(preset, PRESETS["balanced"])]
-    unet = next((v for v in files if v.endswith(".gguf") and "umt5" not in v), files[0])
-    clip = next((v for v in files if "umt5" in v), "")
-    vae = next((v for v in files if v.endswith(".safetensors")), "wan2.2_vae.safetensors")
-
-    unet_opts = _enum_options(oi, "UnetLoaderGGUF", "unet_name")
-    if not unet_opts:
-        raise ComfyError("ComfyUI-GGUF is not installed (UnetLoaderGGUF node missing). Clone city96/ComfyUI-GGUF into ComfyUI/custom_nodes, then restart ComfyUI.")
-    if unet not in unet_opts:
-        raise ComfyError(f"ComfyUI cannot see {unet}. Put it in ComfyUI/models/diffusion_models/ and restart ComfyUI. Visible UNET files: {unet_opts[:6]}")
-    clip_opts = _enum_options(oi, "CLIPLoaderGGUF", "clip_name")
-    if not clip_opts:
-        raise ComfyError("CLIPLoaderGGUF node missing — ComfyUI-GGUF is not installed. Clone city96/ComfyUI-GGUF into ComfyUI/custom_nodes and restart ComfyUI.")
-    if clip not in clip_opts:
-        raise ComfyError(f"ComfyUI cannot see text encoder {clip}. Put it in ComfyUI/models/text_encoders/ and restart ComfyUI. Visible: {clip_opts[:6]}")
-    type_opts = _enum_options(oi, "CLIPLoaderGGUF", "type")
-    clip_type = CFG.get("comfy_clip_type", "wan")
-    if type_opts and clip_type not in type_opts:
-        wan_opts = [o for o in type_opts if "wan" in str(o).lower()]
-        if wan_opts:
-            clip_type = wan_opts[0]
-        else:
-            raise ComfyError(f"CLIPLoaderGGUF type '{clip_type}' is not available. Valid types: {type_opts}")
-    vae_opts = _enum_options(oi, "VAELoader", "vae_name")
-    if vae not in vae_opts:
-        raise ComfyError(f"ComfyUI cannot see VAE {vae}. Put it in ComfyUI/models/vae/ and restart ComfyUI. Visible: {vae_opts[:6]}")
-    if "EmptyHunyuanLatentVideo" not in oi:
-        raise ComfyError("EmptyHunyuanLatentVideo node missing — this ComfyUI is too old for Wan video. Update ComfyUI (git pull in the ComfyUI folder) and restart it.")
-    sampler_opts = _enum_options(oi, "KSampler", "sampler_name")
-    if sampler_opts and sampler not in sampler_opts:
-        sampler = "euler" if "euler" in sampler_opts else sampler_opts[0]
-    sched_opts = _enum_options(oi, "KSampler", "scheduler")
-    if sched_opts and scheduler not in sched_opts:
-        scheduler = "simple" if "simple" in sched_opts else sched_opts[0]
-
-    wf = {
-        "1":  {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet}},
-        "2":  {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": clip_type}},
-        "3":  {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
-        "5":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("prompt", "")}},
-        "6":  {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("negative_prompt", "")}},
-        "7":  {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames_for(job.get("duration") or 5, preset), "batch_size": 1}},
-        "9":  {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
-    }
-    if "ModelSamplingSD3" in oi:
-        wf["4"] = {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": shift}}
-        model_link = ["4", 0]
-    else:
-        model_link = ["1", 0]
-    wf["8"] = {"class_type": "KSampler", "inputs": {"model": model_link, "positive": ["5", 0], "negative": ["6", 0],
-             "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": steps,
-             "cfg": cfg, "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0}}
-    if "SaveVideo" in oi and "CreateVideo" in oi:
-        wf["10"] = {"class_type": "CreateVideo", "inputs": {"images": ["9", 0], "fps": FPS, "bit_depth": 8}}
-        wf["11"] = {"class_type": "SaveVideo", "inputs": {"video": ["10", 0], "filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "mp4", "codec": "h264"}}
-    elif "VHS_VideoCombine" in oi:
-        wf["10"] = {"class_type": "VHS_VideoCombine", "inputs": {"images": ["9", 0], "frame_rate": FPS, "loop_count": 0,
-                    "filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "video/h264-mp4", "save_output": True}}
-    else:
-        raise ComfyError("No video save node in ComfyUI. Update ComfyUI to a recent version (needs SaveVideo + CreateVideo), or install ComfyUI-VideoHelperSuite — then restart ComfyUI.")
-    return wf
-
-def run_comfy_job(job):
-    t0 = time.time()
-    job.update({"status": "running", "stage": "loading", "progress": 6,
-                "message": "contacting ComfyUI on this server…"})
-    try:
-        oi = comfy_request("/object_info", timeout=15)
-    except Exception as e:
-        hint = f" Start ComfyUI with: {CFG.get('comfy_launch', 'python main.py --cpu --lowvram')}" if str(CFG.get("device", "")).lower() == "cpu" else ""
-        job.update({"status": "error", "error": f"ComfyUI unreachable at {CFG['comfy_url']}: {e}.{hint}", "stage": "loading"})
-        return
-    try:
-        workflow = resolve_workflow(job, oi)
-    except ComfyError as e:
-        job.update({"status": "error", "error": str(e), "stage": "loading"})
-        return
-    try:
-        resp = comfy_request("/prompt", {"prompt": workflow, "client_id": "vidtipid-" + job["id"][:8]})
-        pid = resp["prompt_id"]
-    except ComfyError as e:
-        job.update({"status": "error", "error": f"ComfyUI rejected the workflow: {e}", "stage": "loading"})
-        return
-    except Exception as e:
-        job.update({"status": "error", "error": f"could not queue job in ComfyUI: {e}", "stage": "loading"})
-        return
-    while True:
-        if time.time() - t0 > 6 * 3600:
-            job.update({"status": "error", "error": "Timed out after 6 hours waiting for ComfyUI. Check the ComfyUI console — on CPU-only machines a render can be extremely slow or run out of memory.", "stage": "diffusing"})
-            return
-        time.sleep(1.0)
-        elapsed = time.time() - t0
-        job.update({"progress": min(92.0, 10 + elapsed * 1.6), "stage": "diffusing",
-                    "message": "ComfyUI is rendering frames with your model… (progress estimated until done)"})
-        try:
-            hist = comfy_request(f"/history/{pid}", timeout=5)
-        except Exception:
-            continue
-        if pid not in hist:
-            continue
-        entry = hist[pid]
-        if entry.get("status", {}).get("status_str") == "error":
-            texts = []
-            for m in entry.get("status", {}).get("messages", []) or []:
-                try:
-                    mtype, mdata = m[0], m[1]
-                    if mtype in ("error", "execution_error"):
-                        texts.append(str((mdata or {}).get("exception_message") or mdata)[:300])
-                except Exception:
-                    continue
-            detail = " | ".join(t for t in texts if t) or "check the ComfyUI console"
-            job.update({"status": "error", "error": f"ComfyUI execution error: {detail}", "stage": "diffusing"})
-            return
-        outputs = entry.get("outputs", {})
-        video_ref = None
-        for key in ("videos", "gifs"):
-            for node_out in outputs.values():
-                for v in node_out.get(key, []) or []:
-                    video_ref = v; break
-                if video_ref: break
-            if video_ref: break
-        if video_ref:
-            fname = f"vidtipid_{job['id'][:8]}.mp4"
-            q = (f"?filename={quote(video_ref['filename'])}&subfolder={quote(video_ref.get('subfolder',''))}"
-                 f"&type={quote(video_ref.get('type', 'output'))}")
-            job.update({"stage": "exporting", "progress": 96, "message": "copying finished video to VidTipid gallery…"})
-            try:
-                with urllib.request.urlopen(CFG["comfy_url"].rstrip("/") + "/view" + q, timeout=300) as r:
-                    data = r.read()
-                (OUTPUTS_DIR / fname).write_bytes(data)
-            except Exception as e:
-                job.update({"status": "error", "error": f"could not fetch video from ComfyUI: {e}", "stage": "exporting"})
-                return
-            finish_job_file(job, fname)
-            return
 
 COLAB_DIMS = {"landscape": (832, 480), "portrait": (480, 832), "square": (640, 640)}
 
@@ -608,13 +379,11 @@ def worker_loop():
             job = JOBS.get(job_id)
         if not job: continue
         try:
-            if CFG.get("engine") == "comfyui":
-                run_comfy_job(job)
-            elif CFG.get("engine") == "colab":
+            if CFG.get("engine") == "colab":
                 run_colab_job(job)
             else:
                 job.update({"status": "error", "stage": "loading",
-                            "error": "VidTipid FINAL has no demo mode. Set \"engine\": \"comfyui\" (local ComfyUI) or \"colab\" (remote Colab API) in config.json, then restart VidTipid."})
+                            "error": "VidTipid FINAL generates only via the Colab API. Set \"engine\": \"colab\" and your Localtunnel colab_url in config.json, then restart VidTipid."})
         except Exception as e:
             job.update({"status": "error", "error": str(e)})
         log_line(f"job {job_id[:8]} finished: status={job.get('status')}")
@@ -685,8 +454,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         path = u.path
         if path == "/api/health":
-            return self.send_json({"ok": True, "engine": CFG.get("engine", "comfyui"),
-                                   "version": APP_VERSION, "device": CFG.get("device", "gpu"),
+            return self.send_json({"ok": True, "engine": CFG.get("engine", "colab"),
+                                   "version": APP_VERSION,
                                    "colab_url": CFG.get("colab_url", ""),
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
         if path == "/api/diagnose":
@@ -708,16 +477,13 @@ class Handler(BaseHTTPRequestHandler):
             try: du = shutil.disk_usage(BASE)
             except OSError: du = None
             return self.send_json({
-                "engine": CFG.get("engine", "comfyui"),
+                "engine": CFG.get("engine", "colab"),
                 "version": APP_VERSION,
-                "device": CFG.get("device", "gpu"),
                 "ram_total_bytes": total_ram_bytes(),
                 "ram_ok": total_ram_bytes() >= min_ram_bytes(),
                 "ram_min_bytes": min_ram_bytes(),
-                "comfy_launch": CFG.get("comfy_launch", ""),
                 "colab_url": CFG.get("colab_url", ""),
-                "colab_reachable": bool(diagnose().get("reachable")) if CFG.get("engine") == "colab" else False,
-                "comfy_url": CFG.get("comfy_url"), "comfy_reachable": comfy_reachable() if CFG.get("engine") == "comfyui" else False,
+                "colab_reachable": bool(diagnose().get("reachable")),
                 "model_preset": CFG.get("model_preset", "balanced"),
                 "model_expected_bytes": sum(f["size_bytes"] for f in files),
                 "model_present_bytes": sum(f["present_bytes"] for f in files),
@@ -812,22 +578,15 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     print("=" * 62, flush=True)
     print(f"  VIDTIPID v{APP_VERSION} FINAL cabinet starting — RTBRT Studios (no demo mode)", flush=True)
-    if CFG.get("engine") != "comfyui":
-        print("  WARNING: engine is not 'comfyui' — generation is DISABLED in the final build.", flush=True)
-        print("  WARNING: set \"engine\": \"comfyui\" in config.json and restart.", flush=True)
-    print(f"  engine={CFG.get('engine')}  device={CFG.get('device')}  preset={CFG.get('model_preset')}  "
+    if CFG.get("engine") != "colab":
+        print("  WARNING: engine is not 'colab' - generation is DISABLED in the final build.", flush=True)
+        print("  WARNING: set \"engine\": \"colab\" and colab_url in config.json and restart.", flush=True)
+    print(f"  engine={CFG.get('engine')}  preset={CFG.get('model_preset')}  "
           f"retention={CFG.get('retention_days')}d  port={CFG['port']}", flush=True)
     _ram = total_ram_bytes()
-    print(f"  RAM detected: {_ram/1024**3:.1f} GiB", flush=True)
-    _minram = min_ram_bytes()
+    print(f"  RAM detected: {_ram/1024**3:.1f} GiB (not used - Colab GPU generates)", flush=True)
     if CFG.get("engine") == "colab":
-        print(f"  Colab mode: generation runs remotely at {CFG.get('colab_url')} (local RAM/GPU not used)", flush=True)
-    if 0 < _ram < _minram and CFG.get("engine") == "comfyui":
-        print(f"  WARNING: RAM {_ram/1024**3:.1f} GiB is under the {_minram/1024**3:.0f} GiB minimum for preset {CFG.get('model_preset')}.", flush=True)
-        print("  WARNING: generation will likely run out of memory. No T2V model fits in ~1 GiB RAM.", flush=True)
-        print("  WARNING: use the 'lite' preset on 4 GiB+ machines, 'turbo5b' needs 8 GiB RAM or GPU.", flush=True)
-    if str(CFG.get("device", "")).lower() == "cpu" and CFG.get("engine") == "comfyui":
-        print(f"  CPU/RAM mode: start ComfyUI with: {CFG.get('comfy_launch')}", flush=True)
+        print(f"  Colab API: {CFG.get('colab_url')} (keep notebook + localtunnel running)", flush=True)
     print(f"  open http://{CFG['host']}:{CFG['port']}  (use 127.0.0.1:{CFG['port']} on this machine)", flush=True)
     print("=" * 62, flush=True)
     threading.Thread(target=worker_loop, daemon=True).start()
