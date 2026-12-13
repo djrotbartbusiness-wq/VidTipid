@@ -2,6 +2,7 @@
   "engine": "colab",
   "colab_url": "https://sad-hounds-tie.loca.lt",
   "colab_timeout": 1800,
+  "comfy_url": "https://sad-hounds-tie.loca.lt",
   "colab_models": [
     {"id": "wan2.1", "label": "Wan2.1 T2V 1.3B (Colab)"},
     {"id": "dreamvideo-omni", "label": "DreamVideo-Omni (Colab)"},

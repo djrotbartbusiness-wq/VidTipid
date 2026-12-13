@@ -134,6 +134,33 @@ its reported progress) and downloads `/download/<task_id>` when completed.
 If your endpoint stays async ("Inference triggered"), it polls `GET /` +
 `/status` automatically. Either variant works without VidTipid changes.
 
+## Alternative backend: ComfyUI in Colab (`"engine": "comfy"`)
+
+Your shared notebook sets up ComfyUI + WanVideoWrapper in Colab. VidTipid can
+drive that ComfyUI **remotely through the same tunnel** — no local ComfyUI/GPU
+needed on the website server:
+
+1. In Colab: `python main.py --listen --port 8188 --api-only` (inside ComfyUI)
+2. Restart localtunnel forwarding **port 8188**
+3. In VidTipid `config.json`: `"engine": "comfy"`, `"comfy_url": "<tunnel URL>"`, restart `server.py`
+
+VidTipid reads ComfyUI's `/object_info` and builds the workflow from the
+installed nodes (ComfyUI-GGUF loaders, or Kijai WanVideoWrapper). The MODEL
+selector then chooses the checkpoint: `wan2.1` (T2V) or `wan2.1-vace-1.3b`
+(`dreamvideo-omni` needs `"engine": "colab"`). SERVER diagnostics verify the
+loader family and that a Wan checkpoint is visible.
+
+Corrections to the shared setup notebook:
+- **Wan2.1-T2V-1.3B is public, not gated** (Apache-2.0; the repo id is
+  `Wan-AI/Wan2.1-T2V-1.3B`, not "1.4B"). A 401 means the repo id/credentials in
+  that cell are wrong — fix the id and no token/agreement is needed.
+- The VACE cell downloads the VACE **transformer**
+  (`diffusion_pytorch_model.safetensors`) into `models/vae/` renamed as
+  `wan2.1_vace_1.3b.safetensors` — that file is not the VAE. Move it to
+  `models/diffusion_models/`, and put the real Wan VAE
+  (`wan_2.1_vae.safetensors`) plus the umt5 text encoder in `models/vae/` /
+  `models/text_encoders/`.
+
 ## Notes
 
 - **Colab API engine** (`"engine": "colab"`): set `colab_url` to your Localtunnel

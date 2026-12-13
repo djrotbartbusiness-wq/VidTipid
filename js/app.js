@@ -4,7 +4,7 @@
 var $ = function(s, r){ return (r||document).querySelector(s); };
 var $$ = function(s, r){ return Array.prototype.slice.call((r||document).querySelectorAll(s)); };
 var Snd = window.VT.Sound;
-var VT_BUILD = "1.0.2"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
+var VT_BUILD = "1.0.3"; // must match APP_VERSION in server.py; mismatch auto-reloads fresh assets
 
 var state = {
   page: "home", orientation: "landscape", credits: 0, serverOnline: false,
@@ -460,11 +460,14 @@ $("#copyDlCmd").addEventListener("click", function(){
 /* ---------------- server page ---------------- */
 function loadServer(){
   fetch("/api/server-status").then(function(r){ return r.json(); }).then(function(s){
-    var connLabel = s.engine==="colab"
-      ? (s.colab_reachable ? "COLAB ONLINE" : "COLAB OFFLINE")
-      : "MISCONFIGURED — engine must be colab";
+    var connLabel = s.engine==="comfy"
+      ? (s.comfy_reachable ? "COMFYUI ONLINE" : "COMFYUI OFFLINE")
+      : (s.engine==="colab"
+        ? (s.colab_reachable ? "COLAB ONLINE" : "COLAB OFFLINE")
+        : "MISCONFIGURED — engine must be colab or comfy");
+    var backendUrl = s.engine==="comfy" ? s.comfy_url : s.colab_url;
     $("#srvEngine").textContent =
-      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + connLabel + (s.colab_url ? "\nCOLAB URL: " + s.colab_url : "") +
+      "MODE: " + (s.engine||"?").toUpperCase() + "  ·  " + connLabel + (backendUrl ? "\nBACKEND URL: " + backendUrl : "") +
       "\nLOCAL RAM (not used — Colab GPU generates): " + (s.ram_total_bytes ? fmtGB(s.ram_total_bytes) : "unknown");
     if(s.diagnostics && s.diagnostics.checks){
       $("#srvEngine").textContent += "\n--- DIAGNOSTICS (fix every FAIL) ---\n" +
@@ -519,10 +522,12 @@ function checkHealth(){
       return;
     }
     pickupCheck(); populateModels(h.colab_models);
-    $("#stageMode").textContent = h.engine === "colab" ? "LIVE SERVER" : "MISCONFIGURED";
-    $("#engineNote").textContent = h.engine==="colab"
-      ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.2") + " FINAL · Developer: RTBRT Studios"
-      : "Engine: MISCONFIGURED — set \"engine\": \"colab\" and colab_url in config.json and restart server.py · Developer: RTBRT Studios";
+    $("#stageMode").textContent = (h.engine === "colab" || h.engine === "comfy") ? "LIVE SERVER" : "MISCONFIGURED";
+    $("#engineNote").textContent = h.engine==="comfy"
+      ? "Engine: ComfyUI in Colab (" + (h.comfy_url||"") + ") · v" + (h.version||"1.0.3") + " FINAL · Developer: RTBRT Studios"
+      : (h.engine==="colab"
+        ? "Engine: Colab GPU API (" + (h.colab_url||"") + ") · v" + (h.version||"1.0.3") + " FINAL · Developer: RTBRT Studios"
+        : "Engine: MISCONFIGURED — set \"engine\": \"colab\" or \"comfy\" in config.json and restart server.py · Developer: RTBRT Studios");
   }).catch(function(){
     state.serverOnline = false; showOfflineBanner(true);
     $("#stageMode").textContent = "SERVER OFFLINE";

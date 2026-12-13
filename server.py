@@ -24,6 +24,7 @@ def load_config():
         "engine": "colab",                     # FINAL: Colab API only. Real generation or honest errors.
         "colab_url": "https://sad-hounds-tie.loca.lt",  # Localtunnel URL of the Colab FastAPI (update when it changes)
         "colab_timeout": 1800,                 # seconds to wait for a Colab generation
+        "comfy_url": "https://sad-hounds-tie.loca.lt",  # tunnel URL forwarding ComfyUI port 8188 (engine=comfy)
         "colab_models": [                      # models selectable in the UI; ids must match your notebook's model keys
             {"id": "wan2.1", "label": "Wan2.1 T2V 1.3B (Colab)"},
             {"id": "dreamvideo-omni", "label": "DreamVideo-Omni (Colab)"},
@@ -66,7 +67,7 @@ OUTPUTS_DIR = (BASE / CFG["outputs_dir"])
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 RETENTION_SEC = int(float(CFG.get("retention_days", 7)) * 86400)
-APP_VERSION = "1.0.2"  # final release: real Colab API generation only, errors shown verbatim
+APP_VERSION = "1.0.3"  # final release: real generation only (Colab FastAPI or ComfyUI), errors shown verbatim
 MIN_RAM_OK = 8 * 1024 ** 3  # below this the 6.76 GB Turbo set cannot load reliably
 
 def total_ram_bytes():
@@ -254,10 +255,40 @@ def diagnose(force=False):
     checks = []
     def add(name, ok, detail):
         checks.append({"name": name, "ok": bool(ok), "detail": str(detail)})
-    add("VidTipid engine", CFG.get("engine") == "colab",
-        f"engine={CFG.get('engine')} (must be colab), version={APP_VERSION}")
+    add("VidTipid engine", CFG.get("engine") in ("colab", "comfy"),
+        f"engine={CFG.get('engine')} (must be colab or comfy), version={APP_VERSION}")
     add("Local RAM (not used)", True,
         f"{total_ram_bytes()/1024**3:.1f} GiB on this server - generation runs on the Colab GPU")
+    if CFG.get("engine") == "comfy":
+        base = str(CFG.get("comfy_url", "")).rstrip("/")
+        reachable = False
+        if not base:
+            add("ComfyUI reachable", False, "comfy_url is empty - set it in config.json to your tunnel URL (forwarding ComfyUI port 8188)")
+        else:
+            try:
+                oi = _comfy_request(base, "/object_info", timeout=15)
+                reachable = True
+                add("ComfyUI reachable", True, base)
+                has_gguf = "UnetLoaderGGUF" in oi
+                has_wan = "WanVideoModelLoader" in oi
+                add("ComfyUI loader family", has_gguf or has_wan,
+                    "ComfyUI-GGUF present" if has_gguf else ("WanVideoWrapper present" if has_wan else "MISSING both - install ComfyUI-GGUF or ComfyUI-WanVideoWrapper in Colab ComfyUI"))
+                wan_files = []
+                for cls, inp in (("UnetLoaderGGUF", "unet_name"), ("WanVideoModelLoader", "model")):
+                    for f in _enum_options(oi, cls, inp):
+                        if "wan" in f.lower():
+                            wan_files.append(f)
+                add("Wan checkpoint visible to ComfyUI", bool(wan_files),
+                    ", ".join(wan_files[:4]) if wan_files else "none visible - put the Wan2.1 diffusion file in ComfyUI/models/diffusion_models/ and restart ComfyUI")
+                has_save = ("SaveVideo" in oi and "CreateVideo" in oi) or "VHS_VideoCombine" in oi
+                add("Video save node", has_save, "present" if has_save else "MISSING - update ComfyUI or install ComfyUI-VideoHelperSuite")
+            except Exception as e:
+                add("ComfyUI reachable", False,
+                    f"{base}: {e} - start ComfyUI in Colab (python main.py --listen --port 8188 --api-only) and point the tunnel at 8188.")
+        data = {"ok": all(c["ok"] for c in checks), "reachable": reachable, "checks": checks,
+                "version": APP_VERSION, "engine": CFG.get("engine"), "comfy_url": base, "colab_url": CFG.get("colab_url", "")}
+        _DIAG_CACHE.update({"at": now, "data": data})
+        return data
     base = str(CFG.get("colab_url", "")).rstrip("/")
     reachable = False
     if not base:
@@ -529,6 +560,261 @@ def run_colab_job(job):
     job["_width"], job["_height"] = w, h
     finish_job_file(job, fname)
 
+# ---------------------------------------------------------------- remote ComfyUI engine (Colab, via tunnel)
+class ComfyError(Exception):
+    pass
+
+def _enum_options(oi, cls, inp):
+    try:
+        return list(oi.get(cls, {}).get("input", {}).get("required", {}).get(inp, [[]])[0])
+    except Exception:
+        return []
+
+def _comfy_request(base, path, data=None, timeout=30):
+    url = base.rstrip("/") + path
+    body = json.dumps(data).encode() if data is not None else None
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "Bypass-Tunnel-Reminder": "true"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        detail = raw[:600]
+        try:
+            parsed = json.loads(raw)
+            parts = []
+            msg = (parsed.get("error") or {}).get("message")
+            if msg: parts.append(str(msg))
+            for nid, nd in (parsed.get("node_errors") or {}).items():
+                for er in (nd.get("errors") or []):
+                    parts.append(f"node {nid}: {er.get('message','')} {er.get('details','')}".strip())
+            if parts: detail = " | ".join(p for p in parts if p)[:800]
+        except Exception:
+            pass
+        raise ComfyError(f"HTTP {e.code} from ComfyUI{path}: {detail}")
+
+def _pick_enum(options, inp_name, meta):
+    if not options:
+        return None
+    dflt = (meta or {}).get("default")
+    if dflt in options:
+        return dflt
+    low = inp_name.lower()
+    prefs = []
+    if "precision" in low: prefs = ["bf16", "fp16", "fp32"]
+    elif "quant" in low: prefs = ["disabled", "none"]
+    elif "device" in low: prefs = ["offload_device", "main_device", "cpu"]
+    elif "attn" in low: prefs = ["sdpa", "flash_attn_2", "sageattn"]
+    elif "scheduler" in low: prefs = ["simple", "normal", "beta"]
+    elif "sampler" in low: prefs = ["euler", "uni_pc"]
+    elif "type" in low: prefs = ["wan"]
+    for p in prefs:
+        if p in options:
+            return p
+    return options[0]
+
+def _fill_inputs(oi, cls, values, links):
+    spec = oi.get(cls, {}).get("input", {})
+    merged = {}
+    for part in ("required", "optional"):
+        for k, v in (spec.get(part) or {}).items():
+            merged[k] = v
+    out = {}
+    for name, s in merged.items():
+        if name in links:
+            out[name] = links[name]; continue
+        if name in values:
+            out[name] = values[name]; continue
+        kind = s[0] if s else None
+        meta = s[1] if len(s) > 1 and isinstance(s[1], dict) else {}
+        if isinstance(kind, list) and kind and isinstance(kind[0], str) and not kind[0].isupper():
+            picked = _pick_enum(kind, name, meta)
+            if picked is not None: out[name] = picked
+        elif kind == "INT":
+            out[name] = int(meta.get("default", {"width": 832, "height": 480, "num_frames": 49, "length": 49, "steps": 30, "seed": 0}.get(name, 1)))
+        elif kind == "FLOAT":
+            out[name] = float(meta.get("default", {"cfg": 6.0, "shift": 5.0, "strength": 1.0, "denoise_strength": 1.0, "noise_aug_strength": 0.0}.get(name, 1.0)))
+        elif kind == "BOOLEAN":
+            out[name] = bool(meta.get("default", False))
+        elif kind == "STRING":
+            out[name] = str(meta.get("default", "") or "")
+    return out
+
+def _loader_file_input(oi, cls, want_substrs, avoid=()):
+    """Find (input_name, filename) for a loader enum containing a matching .safetensors/.gguf file."""
+    spec = oi.get(cls, {}).get("input", {}).get("required", {})
+    for inp, s in spec.items():
+        opts = s[0] if s and isinstance(s[0], list) else []
+        files = [o for o in opts if isinstance(o, str) and o.lower().endswith((".safetensors", ".gguf", ".pth", ".ckpt"))]
+        if not files:
+            continue
+        for want in want_substrs:
+            for f in files:
+                low = f.lower()
+                if want in low and not any(a in low for a in avoid):
+                    return inp, f
+    return None, None
+
+def resolve_comfy_workflow(job, oi):
+    model_id = valid_model_id(job.get("model"))
+    w, h = COLAB_DIMS.get(job["orientation"], COLAB_DIMS["landscape"])
+    frames = frames_for(job.get("duration") or 5, "turbo5b")
+    steps = int(job.get("steps") or 30)
+    # --- Family A: ComfyUI-GGUF loaders (Wan2.1 T2V) ---
+    if "UnetLoaderGGUF" in oi and "EmptyHunyuanLatentVideo" in oi:
+        if model_id == "dreamvideo-omni":
+            raise ComfyError("DreamVideo-Omni is not available through the ComfyUI-GGUF workflow. Use engine=colab (FastAPI) for that model, or pick Wan2.1.")
+        files = PRESETS["balanced"] if model_id != "wan2.1-vace-1.3b" else PRESETS["lite"]
+        names = [Path(f["relpath"]).name for f in files]
+        unet = next((v for v in names if v.endswith(".gguf") and "umt5" not in v), names[0])
+        clip = next((v for v in names if "umt5" in v), "")
+        vae = next((v for v in names if v.endswith(".safetensors")), "")
+        for label, inp, fname, cls in (("transformer", "unet_name", unet, "UnetLoaderGGUF"),
+                                       ("text encoder", "clip_name", clip, "CLIPLoaderGGUF"),
+                                       ("VAE", "vae_name", vae, "VAELoader")):
+            if fname not in _enum_options(oi, cls, inp):
+                raise ComfyError(f"ComfyUI cannot see {label} file {fname}. Put it in the matching ComfyUI/models subfolder and restart ComfyUI. Visible: {_enum_options(oi, cls, inp)[:6]}")
+        wf = {
+            "1": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": unet}},
+            "2": {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": "wan"}},
+            "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+            "4": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["1", 0], "shift": 8.0}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("prompt", "")}},
+            "6": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 0], "text": job.get("negative_prompt", "")}},
+            "7": {"class_type": "EmptyHunyuanLatentVideo", "inputs": {"width": w, "height": h, "length": frames, "batch_size": 1}},
+            "8": {"class_type": "KSampler", "inputs": {"model": ["4", 0], "positive": ["5", 0], "negative": ["6", 0],
+                     "latent_image": ["7", 0], "seed": int(job.get("seed") or 0), "steps": steps,
+                     "cfg": 6.0, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0}},
+            "9": {"class_type": "VAEDecode", "inputs": {"samples": ["8", 0], "vae": ["3", 0]}},
+        }
+        _add_save_node(wf, job, "9", oi)
+        return wf
+    # --- Family B: Kijai WanVideoWrapper (Wan2.1 T2V / VACE checkpoints) ---
+    if "WanVideoModelLoader" in oi:
+        if model_id == "dreamvideo-omni":
+            raise ComfyError("DreamVideo-Omni is not available through the ComfyUI-WanVideo workflow. Use engine=colab (FastAPI) for that model, or pick Wan2.1 / VACE here.")
+        missing = [n for n in ("WanVideoVAELoader", "WanVideoTextEncode", "WanVideoImageToVideoEncode", "WanVideoSampler") if n not in oi]
+        if missing:
+            raise ComfyError(f"WanVideoWrapper is incomplete in this ComfyUI (missing: {', '.join(missing)}). Update ComfyUI-WanVideoWrapper and restart ComfyUI.")
+        if model_id == "wan2.1-vace-1.3b":
+            inp, fname = _loader_file_input(oi, "WanVideoModelLoader", ("vace",))
+        else:
+            inp, fname = _loader_file_input(oi, "WanVideoModelLoader", ("wan2.1", "wan_2.1", "t2v"), avoid=("vace",))
+        if not fname:
+            raise ComfyError("No Wan2.1 checkpoint visible to WanVideoModelLoader. Put the Wan2.1 diffusion file in ComfyUI/models/diffusion_models/ and restart ComfyUI.")
+        vinp, vfname = _loader_file_input(oi, "WanVideoVAELoader", ("wan_2.1_vae", "wan2.1_vae", "wan21vae", "vae"))
+        if not vfname:
+            raise ComfyError("No Wan VAE visible to WanVideoVAELoader. Put wan_2.1_vae.safetensors in ComfyUI/models/vae/ (the VACE transformer file currently renamed into vae/ is NOT the VAE) and restart ComfyUI.")
+        common = {"width": w, "height": h, "num_frames": frames, "length": frames, "frames": frames,
+                  "steps": steps, "cfg": 6.0, "shift": 8.0, "seed": int(job.get("seed") or 0),
+                  "positive_prompt": job.get("prompt", ""), "negative_prompt": job.get("negative_prompt", ""),
+                  "text": job.get("prompt", ""), "prompt": job.get("prompt", "")}
+        wf = {
+            "1": {"class_type": "WanVideoModelLoader", "inputs": _fill_inputs(oi, "WanVideoModelLoader", {**common, inp: fname}, {})},
+            "2": {"class_type": "WanVideoVAELoader", "inputs": _fill_inputs(oi, "WanVideoVAELoader", {**common, vinp: vfname}, {})},
+            "3": {"class_type": "WanVideoTextEncode", "inputs": _fill_inputs(oi, "WanVideoTextEncode", common, {})},
+            "4": {"class_type": "WanVideoImageToVideoEncode", "inputs": _fill_inputs(oi, "WanVideoImageToVideoEncode", common, {"vae": ["2", 0]})},
+            "5": {"class_type": "WanVideoSampler", "inputs": _fill_inputs(oi, "WanVideoSampler", common,
+                        {"model": ["1", 0], "text_embeds": ["3", 0], "image_embeds": ["4", 0]})},
+        }
+        _add_save_node(wf, job, "5", oi, start=6)
+        return wf
+    raise ComfyError("This ComfyUI has neither ComfyUI-GGUF (UnetLoaderGGUF) nor WanVideoWrapper (WanVideoModelLoader) installed. Install one in ComfyUI/custom_nodes and restart ComfyUI.")
+
+def _add_save_node(wf, job, images_node, oi, start=10):
+    if "SaveVideo" in oi and "CreateVideo" in oi:
+        wf[str(start)] = {"class_type": "CreateVideo", "inputs": _fill_inputs(oi, "CreateVideo", {"fps": FPS}, {"images": [images_node, 0]})}
+        wf[str(start + 1)] = {"class_type": "SaveVideo", "inputs": _fill_inputs(oi, "SaveVideo",
+            {"filename_prefix": f"vidtipid_{job['id'][:8]}", "format": "mp4", "codec": "h264"}, {"video": [str(start), 0]})}
+    elif "VHS_VideoCombine" in oi:
+        wf[str(start)] = {"class_type": "VHS_VideoCombine", "inputs": _fill_inputs(oi, "VHS_VideoCombine",
+            {"filename_prefix": f"vidtipid_{job['id'][:8]}", "frame_rate": FPS, "loop_count": 0, "format": "video/h264-mp4", "save_output": True},
+            {"images": [images_node, 0]})}
+    else:
+        raise ComfyError("No video save node in this ComfyUI (need SaveVideo+CreateVideo from a recent ComfyUI, or ComfyUI-VideoHelperSuite). Update ComfyUI and restart it.")
+
+def run_comfy_job(job):
+    base = str(CFG.get("comfy_url", "")).rstrip("/")
+    if not base:
+        job.update({"status": "error", "stage": "loading",
+                    "error": "comfy_url is not configured in config.json (set your ComfyUI tunnel URL)."})
+        return
+    t0 = time.time()
+    timeout = int(CFG.get("colab_timeout", 1800))
+    job.update({"status": "running", "stage": "loading", "progress": 8,
+                "message": f"contacting ComfyUI at {base}..."})
+    try:
+        oi = _comfy_request(base, "/object_info", timeout=30)
+    except Exception as e:
+        job.update({"status": "error", "stage": "loading",
+                    "error": f"ComfyUI unreachable at {base}: {e}. Start ComfyUI in Colab (python main.py --listen --port 8188 --api-only) and point your tunnel at port 8188, then set comfy_url in config.json."})
+        return
+    try:
+        workflow = resolve_comfy_workflow(job, oi)
+    except ComfyError as e:
+        job.update({"status": "error", "stage": "loading", "error": str(e)})
+        return
+    try:
+        resp = _comfy_request(base, "/prompt", {"prompt": workflow, "client_id": "vidtipid-" + job["id"][:8]}, timeout=60)
+        pid = resp["prompt_id"]
+    except ComfyError as e:
+        job.update({"status": "error", "stage": "loading", "error": f"ComfyUI rejected the workflow: {e}"})
+        return
+    except Exception as e:
+        job.update({"status": "error", "stage": "loading", "error": f"could not queue job in ComfyUI: {e}"})
+        return
+    while True:
+        if time.time() - t0 > timeout * 2:
+            job.update({"status": "error", "stage": "diffusing",
+                        "error": "Timed out waiting for ComfyUI to finish. Check the ComfyUI console in Colab."})
+            return
+        time.sleep(5)
+        job.update({"progress": min(92.0, 15 + (time.time() - t0) * 0.8), "stage": "diffusing",
+                    "message": "ComfyUI is rendering your video..."})
+        try:
+            hist = _comfy_request(base, f"/history/{pid}", timeout=15)
+        except Exception:
+            continue
+        if pid not in hist:
+            continue
+        entry = hist[pid]
+        if entry.get("status", {}).get("status_str") == "error":
+            texts = []
+            for m in entry.get("status", {}).get("messages", []) or []:
+                try:
+                    if m[0] in ("error", "execution_error"):
+                        texts.append(str((m[1] or {}).get("exception_message") or m[1])[:300])
+                except Exception:
+                    continue
+            job.update({"status": "error", "stage": "diffusing",
+                        "error": "ComfyUI execution error: " + (" | ".join(t for t in texts if t) or "check the ComfyUI console in Colab")})
+            return
+        video_ref = None
+        for key in ("videos", "gifs"):
+            for node_out in (entry.get("outputs", {}) or {}).values():
+                for v in node_out.get(key, []) or []:
+                    video_ref = v; break
+                if video_ref: break
+            if video_ref: break
+        if video_ref:
+            fname = f"vidtipid_{job['id'][:8]}.mp4"
+            q = (f"?filename={quote(video_ref['filename'])}&subfolder={quote(video_ref.get('subfolder', ''))}"
+                 f"&type={quote(video_ref.get('type', 'output'))}")
+            job.update({"stage": "exporting", "progress": 96, "message": "downloading finished video..."})
+            try:
+                req2 = urllib.request.Request(base + "/view" + q, headers={"Bypass-Tunnel-Reminder": "true"})
+                with urllib.request.urlopen(req2, timeout=600) as r2:
+                    data = r2.read()
+                (OUTPUTS_DIR / fname).write_bytes(data)
+            except Exception as e:
+                job.update({"status": "error", "stage": "exporting",
+                            "error": f"could not fetch video from ComfyUI: {e}"})
+                return
+            w, h = COLAB_DIMS.get(job["orientation"], COLAB_DIMS["landscape"])
+            job["_width"], job["_height"] = w, h
+            finish_job_file(job, fname)
+            return
+
 def worker_loop():
     while True:
         with QUEUE_LOCK:
@@ -541,9 +827,11 @@ def worker_loop():
         try:
             if CFG.get("engine") == "colab":
                 run_colab_job(job)
+            elif CFG.get("engine") == "comfy":
+                run_comfy_job(job)
             else:
                 job.update({"status": "error", "stage": "loading",
-                            "error": "VidTipid FINAL generates only via the Colab API. Set \"engine\": \"colab\" and your Localtunnel colab_url in config.json, then restart VidTipid."})
+                            "error": "Set \"engine\" to \"colab\" (FastAPI tunnel) or \"comfy\" (ComfyUI tunnel) in config.json, then restart VidTipid."})
         except Exception as e:
             job.update({"status": "error", "error": str(e)})
         log_line(f"job {job_id[:8]} finished: status={job.get('status')}")
@@ -616,7 +904,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self.send_json({"ok": True, "engine": CFG.get("engine", "colab"),
                                    "version": APP_VERSION,
-                                   "colab_url": CFG.get("colab_url", ""), "colab_models": colab_models(),
+                                   "colab_url": CFG.get("colab_url", ""), "comfy_url": CFG.get("comfy_url", ""), "colab_models": colab_models(),
                                    "app": "VidTipid", "developer": "RTBRT Studios"})
         if path == "/api/diagnose":
             force = parse_qs(u.query).get("force", [""])[0] in ("1", "true")
@@ -642,8 +930,9 @@ class Handler(BaseHTTPRequestHandler):
                 "ram_total_bytes": total_ram_bytes(),
                 "ram_ok": total_ram_bytes() >= min_ram_bytes(),
                 "ram_min_bytes": min_ram_bytes(),
-                "colab_url": CFG.get("colab_url", ""), "colab_models": colab_models(),
-                "colab_reachable": bool(diagnose().get("reachable")),
+                "colab_url": CFG.get("colab_url", ""), "comfy_url": CFG.get("comfy_url", ""), "colab_models": colab_models(),
+                "colab_reachable": bool(diagnose().get("reachable")) if CFG.get("engine") == "colab" else False,
+                "comfy_reachable": bool(diagnose().get("reachable")) if CFG.get("engine") == "comfy" else False,
                 "model_preset": CFG.get("model_preset", "balanced"),
                 "model_expected_bytes": sum(f["size_bytes"] for f in files),
                 "model_present_bytes": sum(f["present_bytes"] for f in files),
